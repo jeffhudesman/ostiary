@@ -2,6 +2,7 @@
 # and add a margin in seconds. These are examples, not model measurements.
 sensors:
   - name: front_door
+    label: Front door
     device: front_door
     model: Aqara door/window contact
     kind: entry
@@ -10,6 +11,7 @@ sensors:
     margin: 1800
     entry_delay: 30
   - name: hallway
+    label: Hallway motion
     device: hall_motion
     model: Aqara P1
     kind: interior
@@ -44,3 +46,7 @@ presence:
   grace: 300
   freshness: 900
   mode: away
+
+# Commission the USB input, I2C display, buzzer and household PIN before use.
+keypad:
+  enabled: false

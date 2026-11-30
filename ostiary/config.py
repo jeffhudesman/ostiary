@@ -9,6 +9,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .core.zones import Zone
+from .io.keypad import KeypadConfig
 from .io.notify import NotifyConfig
 from .presence import PresenceConfig
 
@@ -23,6 +24,7 @@ DeviceName = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 class Sensor(Settings):
     name: DeviceName
     device: DeviceName
+    label: str | None = Field(default=None, min_length=1, max_length=48)
     model: str = Field(min_length=1)
     kind: Literal["entry", "instant", "interior", "24h"]
     property: Literal["contact", "occupancy", "vibration", "tamper"]
@@ -30,6 +32,10 @@ class Sensor(Settings):
     margin: int = Field(ge=0)
     entry_delay: int = Field(default=30, gt=0)
     trigger_on_unknown: bool = False
+
+    @property
+    def display_name(self) -> str:
+        return self.label or self.name.replace("_", " ")
 
     @property
     def freshness(self) -> int:
@@ -67,6 +73,7 @@ class Config(Settings):
     notify: Notifications
     mqtt: Broker = Broker()
     siren: Siren = Siren()
+    keypad: KeypadConfig = Field(default_factory=KeypadConfig)
     presence: PresenceConfig = Field(default_factory=PresenceConfig)
     database: Path = Path("/var/lib/ostiary/ostiary.sqlite3")
     socket: Path = Path("/run/ostiary/control.sock")
@@ -82,6 +89,16 @@ class Config(Settings):
         for group in (names, devices + list(self.presence.devices) + [self.siren.device]):
             if len(group) != len(set(group)):
                 raise ValueError("zone names and device assignments must be unique")
+        labels = [s.display_name.casefold() for s in self.sensors]
+        if len(set(labels)) != len(labels) or any(
+            not s.display_name.isprintable() or s.display_name.strip() != s.display_name
+            for s in self.sensors
+        ):
+            raise ValueError("choose distinct, printable sensor labels")
+        if self.keypad.enabled and (
+            self.keypad.buzzer_pin in (2, 3, self.button_pin) or self.button_pin in (2, 3)
+        ):
+            raise ValueError("keypad buzzer, I2C and disarm button need separate GPIO pins")
         if "bridge" in devices + list(self.presence.devices) + [self.siren.device]:
             raise ValueError("bridge is reserved by Zigbee2MQTT")
         return self

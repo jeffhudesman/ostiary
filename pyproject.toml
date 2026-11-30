@@ -4,15 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ostiary"
-version = "0.1.0"
+version = "0.2.0"
 description = "A local Raspberry Pi intrusion alarm using Zigbee2MQTT"
 requires-python = ">=3.11"
 license = {text = "Apache-2.0"}
 dependencies = ["aiomqtt>=2.3,<3", "pydantic>=2.8,<3", "PyYAML>=6.0,<7", "aiohttp>=3.10,<4"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<10", "pytest-asyncio>=0.24,<2", "ruff>=0.9,<1", "mypy>=1.13,<2"]
+dev = ["Pillow>=10.1,<13", "pytest>=8,<10", "pytest-asyncio>=0.24,<2", "ruff>=0.9,<1", "mypy>=1.13,<2"]
 gpio = ["gpiozero>=2,<3"]
+keypad = ["evdev>=1.7,<2", "smbus2>=0.4,<1", "Pillow>=10.1,<13", "gpiozero>=2,<3"]
 
 [project.scripts]
 ostiary = "ostiary.cli:main"

@@ -1,6 +1,22 @@
 # Ostiary
 
-Ostiary runs a home intrusion alarm on a Raspberry Pi. A Python daemon reads enrolled Zigbee2MQTT sensors through a local Mosquitto broker, operates a timed siren, and keeps alarm state and pending notifications in SQLite. The local CLI and an optional wired disarm button work without a phone. Raspberry Pi deployment requires the physical checks below.
+Ostiary runs a home intrusion alarm on a Raspberry Pi. A Python daemon reads enrolled Zigbee2MQTT sensors through a local Mosquitto broker, operates a timed siren, and keeps alarm state and pending notifications in SQLite. The wired entry keypad, local CLI and optional protected disarm switch work without a phone. Raspberry Pi deployment requires the physical checks below.
+
+## For the household
+
+At the entry station press **+ for Home** or **− for Away**. The screen counts down, then shows the armed mode or the named zone that prevented arming. Three short tones confirm arming. One long tone means the exit check failed. To disarm, enter your household PIN and press **Enter**. The optional wired keypad, display and buzzer run locally on the Pi. [Household guide](docs/homeowner.md) · [Entry station hardware and wiring](deploy/keypad.md)
+
+An installer can commission the kit from the Pi console:
+
+| Command | What it does |
+| --- | --- |
+| `ostiary setup --output household.yaml` | Guides you through naming the paired sensors and configuring the keypad and contacts, then previews the new file. |
+| `ostiary set-pin` | Enrolls or changes the household PIN at a hidden prompt on the trusted operator terminal. |
+| `ostiary commission` | Guides a disarmed sensor walk and asks both notification recipients to confirm a test message. |
+| `ostiary doctor` | Shows current faults and what to do about each one. |
+| `ostiary commission-record show` | Shows the installed kit's outstanding hardware checks and recorded observations. |
+
+Install the reviewed configuration and start the daemon before running the live checks. The original CLI commands and configurations are supported. For installation, battery or sensor replacement, backups, software updates and Pi recovery, see the [installer walkthrough](deploy/setup.md) and [maintenance instructions](docs/homeowner.md).
 
 ## Run the software checks
 
@@ -54,6 +70,6 @@ Presence arming defaults to off. To enable it, set `presence.enabled: true`, lis
 
 ## Commission the hardware
 
-The reference setup uses a **Raspberry Pi 5 (4 GB)** with official PSU and NVMe or high-endurance SD, a **SMLIGHT SLZB-06M** Ethernet/PoE coordinator, **Aqara door/window** and **Aqara P1 motion** sensors, and one candidate siren, the **HEIMAN HS2WD-E**. A protected GPIO switch provides local disarm. Back up the Pi, coordinator or PoE switch, router and siren supply with the UPS.
+The reference setup uses a **Raspberry Pi 5 (4 GB)** with official PSU and NVMe or high-endurance SD, a **SMLIGHT SLZB-06M** Ethernet/PoE coordinator, **Aqara door/window** and **Aqara P1 motion** sensors, and one candidate siren, the **HEIMAN HS2WD-E**. A Targus AKP10US keypad with a local OLED and buzzer provides PIN disarm. A protected GPIO switch is an optional fallback. Back up the Pi, coordinator or PoE switch, router and siren supply with the UPS.
 
 The physical release record is pending. Measure each device's reporting interval and run the isolated siren cutoff test before enabling `siren.bench_verified`. Record WAN-disconnect behavior, actual phone delivery and measured UPS runtime on the installed hardware. See the [device profiles](deploy/device-profiles.md), [physical acceptance checklist](tests/physical/README.md), and [security guidance](SECURITY.md).

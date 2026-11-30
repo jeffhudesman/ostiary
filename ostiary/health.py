@@ -2,7 +2,9 @@
 
 from pydantic import Field
 
+from .config import Sensor
 from .core.zones import Model, Policy
+from .homeowner import exercise
 from .store import Notice
 
 WEEK = 7 * 24 * 3600
@@ -33,6 +35,7 @@ def health_step(
     up: bool | None = None,
     low_battery: int = 20,
     startup: bool = False,
+    sensors: dict[str, Sensor] | None = None,
 ) -> tuple[Health, list[Notice]]:
     """Commit the returned snapshot and notices in the same alarm transaction."""
     windows = {z.name: z.freshness for z in policy.zones}
@@ -65,22 +68,33 @@ def health_step(
         and 0 <= now - reported_at <= windows[zone]
         and reported_at >= seen.get(zone, reported_at)
     ):
+        info = (sensors or {}).get(zone)
+        label = info.display_name if info else zone
         seen[zone] = reported_at
         if zone in silent:
             silent.remove(zone)
-            note(f"Sensor reporting again: {zone}", zone)
+            note(f"Sensor reporting again: {label}", zone)
         if battery is not None and 0 <= battery <= 100:
             if battery <= low_battery and zone not in low:
                 low.add(zone)
-                note(f"Low battery: {zone} ({battery}%)", zone)
+                message = f"Low battery: {label} ({battery}%)"
+                if info:
+                    message += f". Replace its battery. {exercise(info)}"
+                note(message, zone)
             elif battery > low_battery and zone in low:
                 low.remove(zone)
-                note(f"Battery recovered: {zone} ({battery}%)", zone)
+                note(f"Battery recovered: {label} ({battery}%)", zone)
 
     for name, window in windows.items():
         if now - seen.get(name, started) > window and name not in silent:
             silent.add(name)
-            note(f"Silent sensor: {name}", name)
+            info = (sensors or {}).get(name)
+            message = (
+                f"{info.display_name} hasn't checked in. {exercise(info)}"
+                if info
+                else f"Silent sensor: {name}"
+            )
+            note(message, name)
 
     if link in ("mqtt", "coordinator") and link is not None and up is not None:
         if link == "mqtt" and up and not links.get("mqtt"):
@@ -100,7 +114,12 @@ def health_step(
         )
         if unavailable and name not in down:
             down.add(name)
-            note(f"{name} down")
+            action = (
+                "Check power to the Pi and the Mosquitto service."
+                if name == "mqtt"
+                else ("Check the coordinator power, network cable and PoE switch.")
+            )
+            note(f"{name} down. {action}")
         elif links.get(name) is True and name in down:
             down.remove(name)
             note(f"{name} recovered")

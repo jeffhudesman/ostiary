@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .config import Config, load, read_secrets
+from .io.keypad import run_keypad
 from .io.local import ack_server, disarm_button, local_control
 from .io.mqtt import MqttAdapter
 from .io.notify import run_notifier
@@ -42,7 +43,14 @@ async def run(config: Config, secrets: dict[str, str]) -> None:
         key = secrets["ACK_HMAC_KEY"].encode()
         await stack.enter_async_context(local_control(config.socket, alarm.command))
         await stack.enter_async_context(
-            ack_server("127.0.0.1", config.notify.ack_port, key, alarm.acknowledge, alarm.rejected)
+            ack_server(
+                "127.0.0.1",
+                config.notify.ack_port,
+                key,
+                alarm.acknowledge,
+                alarm.rejected,
+                confirm_contact=alarm.confirm_contact,
+            )
         )
         if config.button_pin is not None:
             await stack.enter_async_context(disarm_button(config.button_pin, alarm.command))
@@ -58,6 +66,10 @@ async def run(config: Config, secrets: dict[str, str]) -> None:
                 await asyncio.sleep(0.1)
 
         async with asyncio.TaskGroup() as workers:
+            if config.keypad.enabled:
+                workers.create_task(
+                    run_keypad(config.keypad, alarm.command, alarm.keypad_connection)
+                )
             workers.create_task(timer())
             workers.create_task(mqtt.run())
             workers.create_task(reconcile_siren())

@@ -28,3 +28,32 @@ Keep the acknowledgement HTTP listener on loopback and publish it to authorized 
 ## Hardware acceptance
 
 The profiles in [device-profiles.md](device-profiles.md) identify candidates. Use the [physical release checklist](../tests/physical/README.md) on the actual installation and retain the signed-off record. Leave the siren disabled until the installed unit passes its isolated cutoff test.
+
+## Back up the alarm database
+
+The live database can have committed changes in its WAL file. Use SQLite's online backup API to take a consistent snapshot while Ostiary keeps running. Run this on the Pi, substituting your configured database path if required:
+
+```sh
+sudo -u ostiary python3 - <<'PY'
+import os
+import sqlite3
+import tempfile
+from contextlib import closing
+from pathlib import Path
+
+os.umask(0o077)
+source = Path("/var/lib/ostiary/ostiary.sqlite3")
+directory = Path(tempfile.mkdtemp(prefix="backup-", dir=source.parent))
+backup = directory / source.name
+with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as live:
+    with closing(sqlite3.connect(backup)) as copy:
+        live.backup(copy)
+        if copy.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise SystemExit("Database backup failed its integrity check")
+print(backup)
+PY
+```
+
+Copy the verified snapshot to private, encrypted backup storage on another device. It contains household activity, queued notifications and the PIN verifier. Back up the config, credentials and Zigbee2MQTT pairing data separately with restricted access.
+
+To restore, stop Ostiary, preserve its current database directory (including WAL and SHM files), and place the verified snapshot in a fresh service-owned private directory at the configured path. Set file mode `0600`. Recovery resumes the saved alarm state, deadlines and pending notifications. Plan for siren and contact activity before starting the service. Check the local keypad PIN, current status, sensor walk test and notification delivery before returning the alarm to service.

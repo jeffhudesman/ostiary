@@ -30,18 +30,22 @@ def test_link_confirmation_loss_timeout_and_recovery():
     state, notices = step(state, 1, link="mqtt", up=True)
     assert not notices
     state, notices = step(state, 1 + LINK_GRACE)
-    assert notices == ["coordinator down"]
+    assert len(notices) == 1 and "Check the coordinator power" in notices[0]
     state, notices = step(state, 33, link="coordinator", up=True)
     assert notices == ["coordinator recovered"]
     state, notices = step(state, 34, link="mqtt", up=False)
-    assert notices == ["mqtt down"] and "coordinator" not in state.links
+    assert (
+        len(notices) == 1
+        and "Check power to the Pi" in notices[0]
+        and "coordinator" not in state.links
+    )
     state, notices = step(state, 35, link="mqtt", up=False)
     assert not notices
     state, notices = step(state, 36, link="mqtt", up=True)
     assert notices == ["mqtt recovered"] and state.waiting_since == {"coordinator": 36}
     state, _ = step(state, 37, link="coordinator", up=True)
     state, notices = step(state, 38, link="coordinator", up=False)
-    assert notices == ["coordinator down"]
+    assert len(notices) == 1 and "Check the coordinator power" in notices[0]
     state, notices = step(state, 39, link="coordinator", up=False)
     assert not notices
 
@@ -52,7 +56,7 @@ def test_startup_forgets_old_success_and_allows_grace_for_status():
     state, notices = step(state, 2, startup=True)
     assert not notices and not state.links
     state, notices = step(state, 2 + LINK_GRACE)
-    assert notices == ["mqtt down"]
+    assert len(notices) == 1 and "Check power to the Pi" in notices[0]
 
 
 def test_weekly_summary_after_long_gap_and_clock_reset():

@@ -6,7 +6,7 @@ import os
 import sqlite3
 from collections.abc import Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -34,7 +34,20 @@ class Pending:
     incident_at: float | None
 
 
+@dataclass(frozen=True)
+class PinRecord:
+    salt: bytes = field(repr=False)
+    digest: bytes = field(repr=False)
+    failures: int
+    locked_until: float | None
+
+
 _SCHEMA = """
+CREATE TABLE IF NOT EXISTS contact_test (
+    run_id TEXT NOT NULL, contact TEXT NOT NULL CHECK(contact IN ('primary','secondary')),
+    started_at REAL NOT NULL, expires_at INTEGER NOT NULL, confirmed_at REAL,
+    outbox_id INTEGER NOT NULL UNIQUE, PRIMARY KEY(run_id,contact)
+);
 CREATE TABLE IF NOT EXISTS snapshot (
     id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL
 );
@@ -50,6 +63,11 @@ CREATE TABLE IF NOT EXISTS outbox (
 );
 CREATE INDEX IF NOT EXISTS undelivered ON outbox(id)
     WHERE delivered_at IS NULL AND skipped_at IS NULL;
+CREATE TABLE IF NOT EXISTS keypad_pin (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    salt BLOB NOT NULL, digest BLOB NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0, locked_until REAL
+);
 """
 
 
@@ -76,10 +94,10 @@ class Store:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=FULL")
             version = self._db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1):
+            if version not in (0, 1, 2):
                 raise ValueError(f"unsupported Ostiary database version {version}")
             self._db.executescript(
-                "BEGIN IMMEDIATE;\n" + _SCHEMA + "\nPRAGMA user_version=1; COMMIT;"
+                "BEGIN IMMEDIATE;\n" + _SCHEMA + "\nPRAGMA user_version=2; COMMIT;"
             )
         except BaseException:
             self.close()
@@ -147,12 +165,48 @@ class Store:
                 )
         return True
 
-    def pending(self, limit: int = 32, *, after_id: int = 0) -> list[Pending]:
+    def create_contact_test(self, run_id: str, at: float, expires: int, actor: str) -> None:
+        with self._db:
+            for contact in ("primary", "secondary"):
+                queued = self._db.execute(
+                    "INSERT INTO outbox(created_at,kind,message,dedupe_key) "
+                    "VALUES(?,'contact_test','',?)",
+                    (at, f"test/{run_id}/{contact}"),
+                )
+                self._db.execute(
+                    "INSERT INTO contact_test(run_id,contact,started_at,expires_at,outbox_id) "
+                    "VALUES(?,?,?,?,?)",
+                    (run_id, contact, at, expires, queued.lastrowid),
+                )
+            self._add_audit(at, "cli", actor, "contact_test_started", run_id)
+
+    def contact_test_rows(self) -> list[dict]:
+        rows = self._db.execute(
+            "SELECT c.*, o.delivered_at FROM contact_test c JOIN outbox o ON o.id=c.outbox_id "
+            "WHERE c.run_id=(SELECT run_id FROM contact_test ORDER BY outbox_id DESC LIMIT 1)"
+        )
+        return [dict(row) for row in rows]
+
+    def confirm_contact_test(self, run_id: str, contact: str, now: float) -> bool:
+        with self._db:
+            updated = self._db.execute(
+                "UPDATE contact_test SET confirmed_at=? WHERE run_id=? AND contact=? "
+                "AND confirmed_at IS NULL AND started_at<=? AND expires_at>? "
+                "AND run_id=(SELECT run_id FROM contact_test ORDER BY outbox_id DESC LIMIT 1)",
+                (now, run_id, contact, now, now),
+            )
+            if updated.rowcount:
+                self._add_audit(now, "ntfy", contact, "contact_test_confirmed", run_id)
+            return bool(updated.rowcount)
+
+    def pending(
+        self, limit: int = 32, *, after_id: int = 0, contact_tests: bool | None = None
+    ) -> list[Pending]:
         rows = self._db.execute(
             "SELECT id,kind,message,incident_id,dedupe_key,created_at,zone,incident_at "
             "FROM outbox WHERE delivered_at IS NULL AND skipped_at IS NULL AND id>? "
-            "ORDER BY id LIMIT ?",
-            (after_id, limit),
+            "AND (? IS NULL OR (kind='contact_test')=?) ORDER BY id LIMIT ?",
+            (after_id, contact_tests, contact_tests, limit),
         )
         return [Pending(**dict(row)) for row in rows]
 
@@ -172,3 +226,34 @@ class Store:
                 "AND delivered_at IS NULL AND skipped_at IS NULL",
                 (at, id),
             )
+
+    def pin_record(self) -> PinRecord | None:
+        row = self._db.execute(
+            "SELECT salt,digest,failures,locked_until FROM keypad_pin WHERE id=1"
+        ).fetchone()
+        return None if row is None else PinRecord(**dict(row))
+
+    def set_pin_hash(self, salt: bytes, digest: bytes, at: float, source: str, actor: str) -> None:
+        with self._db:
+            self._db.execute(
+                "INSERT INTO keypad_pin(id,salt,digest) VALUES(1,?,?) ON CONFLICT(id) "
+                "DO UPDATE SET salt=excluded.salt,digest=excluded.digest,failures=0,locked_until=NULL",
+                (salt, digest),
+            )
+            self._add_audit(at, source, actor, "pin_set", "")
+
+    def pin_attempt(
+        self,
+        failures: int,
+        locked_until: float | None,
+        at: float,
+        source: str,
+        actor: str,
+        event: str,
+    ) -> None:
+        with self._db:
+            self._db.execute(
+                "UPDATE keypad_pin SET failures=?,locked_until=? WHERE id=1",
+                (failures, locked_until),
+            )
+            self._add_audit(at, source, actor, event, "")

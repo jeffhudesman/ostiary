@@ -4,12 +4,17 @@ import time
 from collections.abc import Callable
 from uuid import uuid4
 
+from . import contact_test
+from .commissioning import commission_record
 from .config import Config
 from .core.state import Event, State, siren_remaining, transition
 from .core.zones import Policy, zone_state
 from .health import Health, health_step
+from .homeowner import blockers, exercise, maintenance
+from .pin import PinService
 from .presence import Presence
 from .store import Notice, Store
+from .walk import WalkTest
 
 
 class Alarm:
@@ -28,12 +33,35 @@ class Alarm:
         self.health = Health.model_validate(snapshot["health"]) if snapshot else Health()
         self.links = {"mqtt": False, "coordinator": False}
         self.presence = Presence(config.presence)
+        self.walk = WalkTest(config.sensors, clock)
+        self.pins = PinService(store, clock)
+        self.keypad_online = False
+        self.arm_failure = snapshot.get("arm_failure") if snapshot else None
+        self.sensors = {s.name: s for s in config.sensors}
+        self.labels = {s.name: s.display_name for s in config.sensors}
         self.apply(Event(kind="link_down"), "system", "startup", health_args={"startup": True})
 
     def status(self) -> dict:
         now = self.clock()
+        messages = {
+            "disarmed": self.arm_failure or "Disarmed. Choose Home or Away when you leave.",
+            "exit_delay": "Arming. Close the entry door before the countdown ends.",
+            "armed_home": "Armed at home. Interior motion is allowed.",
+            "armed_away": "Armed away. Doors, windows and interior zones are monitored.",
+            "entry_delay": "Enter your PIN and press Enter to disarm.",
+            "triggered": "Alarm active. Enter your PIN and press Enter to disarm.",
+        }
         return {
             "ok": True,
+            "pin_configured": self.pins.configured(),
+            "keypad_online": self.keypad_online,
+            "arm_failure": self.arm_failure,
+            "zone_labels": self.labels,
+            "homeowner_message": (
+                "Walk test active. Arming is paused."
+                if self.walk.active
+                else messages[self.state.phase]
+            ),
             "phase": self.state.phase,
             "mode": self.state.mode,
             "bypass": self.state.bypass,
@@ -64,35 +92,43 @@ class Alarm:
     ) -> dict:
         now = self.clock()
         previous = self.state
-        denied = event.kind == "arm" and not all(self.links.values())
+        walk_denied = event.kind == "arm" and self.walk.active
+        denied = event.kind == "arm" and (walk_denied or not all(self.links.values()))
         effective = Event(kind="tick") if denied else event
         result = transition(previous, effective, self.policy, now, uuid4().hex)
         error = result.detail
-        if denied:
-            missing = [
-                f"{z.name} ({zone_state(z, previous.readings.get(z.name), now)})"
-                for z in self.policy.zones
-                if z.active(event.mode)
-                and zone_state(z, previous.readings.get(z.name), now) != "closed"
-            ]
-            error = "Sensing connection unavailable" + (
-                ": " + ", ".join(missing) if missing else ""
-            )
+        if walk_denied:
+            error = "Walk test active. Finish it or run ostiary walk stop before arming."
+        elif denied:
+            missing = blockers(self.config.sensors, previous, event.mode, event.bypass, now)
+            error = "Sensing connection unavailable" + (". " + missing if missing else "")
         state = result.state
         health, notices = health_step(
             self.health,
             self.policy,
             now,
             low_battery=self.config.low_battery,
+            sensors=self.sensors,
             **(health_args or {}),
         )
+        arm_failure = self.arm_failure
+        if event.kind == "disarm" or (event.kind == "arm" and not error):
+            arm_failure = None
         for item in result.notices:
+            message = item.message
+            if item.kind == "arm_failed":
+                cause = blockers(self.config.sensors, state, previous.mode, previous.bypass, now)
+                arm_failure = "Did not arm. " + (cause + ". Try again." if cause else item.message)
+                message = arm_failure
+            elif item.kind == "supervision" and item.zone in self.sensors:
+                sensor = self.sensors[item.zone]
+                message = f"{sensor.display_name}: state unknown. {exercise(sensor)}"
             notices.append(
                 Notice(
                     item.kind,
-                    item.message,
+                    message,
                     item.incident_id,
-                    zone=item.zone,
+                    zone=self.labels.get(item.zone, item.zone),
                     incident_at=item.incident_at,
                 )
             )
@@ -115,7 +151,11 @@ class Alarm:
             if notices:
                 detail += "; " + "; ".join(n.message for n in notices)
             committed = self.store.commit(
-                {"state": state.model_dump(mode="json"), "health": health.model_dump(mode="json")},
+                {
+                    "state": state.model_dump(mode="json"),
+                    "health": health.model_dump(mode="json"),
+                    "arm_failure": arm_failure,
+                },
                 at=now,
                 event=event.kind,
                 detail=detail,
@@ -126,12 +166,24 @@ class Alarm:
             )
             if not committed:
                 return {"ok": False, "phase": previous.phase, "error": "replayed command"}
-            self.state, self.health = state, health
-        return {"ok": not bool(error), "phase": state.phase, **({"error": error} if error else {})}
+            self.state, self.health, self.arm_failure = state, health, arm_failure
+        self.walk.reconcile(state.phase, self.links)
+        reply = {"ok": not bool(error), "phase": state.phase}
+        if error:
+            reply.update(error=error, message=error)
+            if event.kind == "arm" and error.startswith("Cannot arm:"):
+                reply["message"] = "Cannot arm. " + blockers(
+                    self.config.sensors, state, event.mode, event.bypass, now
+                )
+        return reply
 
     def tick(self):
         now = self.clock()
-        if self.presence.should_arm(now) and self.state.phase == "disarmed":
+        if (
+            not self.walk.active
+            and self.presence.should_arm(now)
+            and self.state.phase == "disarmed"
+        ):
             self.apply(
                 Event(kind="arm", mode=self.config.presence.mode), "presence", "local_zigbee"
             )
@@ -139,13 +191,85 @@ class Alarm:
             self.apply(Event(kind="tick"), "timer", "clock")
 
     async def command(self, request: dict, source: str, actor: str) -> dict:
-        if request["op"] == "status":
-            self.apply(Event(kind="tick"), "timer", "clock")
+        op = request["op"]
+        if op == "status":
+            if source != "keypad":
+                self.apply(Event(kind="tick"), "timer", "clock")
             return self.status()
+        if op == "keypad_disarm" and source == "keypad":
+            if not await self.pins.verify(request["pin"], actor=actor):
+                seconds = self.pins.retry_after()
+                message = (
+                    f"Too many attempts. Try again in {seconds}s." if seconds else "PIN incorrect."
+                )
+                return {"ok": False, "message": message}
+            return self.apply(Event(kind="disarm"), source, actor)
+        if op == "arm" and source == "keypad" and not self.pins.configured():
+            return {"ok": False, "message": "Set the household PIN before arming at the keypad."}
+        if op == "arm" and source == "keypad" and not self.keypad_online:
+            return {
+                "ok": False,
+                "message": "Entry station not ready. Check the display and buzzer.",
+            }
+        if op not in {"arm", "disarm"}:
+            if source != "cli":
+                return {"ok": False, "error": "Operator access required"}
+            return await self.operator(request, actor)
+        if source == "keypad" and op == "disarm":
+            return {"ok": False, "error": "PIN required"}
         event = Event(
             kind=request["op"], mode=request.get("mode"), bypass=request.get("bypass", ())
         )
         return self.apply(event, source, actor)
+
+    async def operator(self, request: dict, actor: str) -> dict:
+        op = request["op"]
+        if op == "set_pin":
+            try:
+                await self.pins.set(request["pin"], actor=actor)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True, "message": "Household keypad PIN saved."}
+        if op.startswith("walk_"):
+            self.apply(Event(kind="tick"), "timer", "clock")
+            if op == "walk_start":
+                result = self.walk.start(self.state.phase, self.links)
+                if result["ok"]:
+                    self.presence.reset()
+            elif op == "walk_stop":
+                result = self.walk.stop()
+            else:
+                result = self.walk.status()
+            if op != "walk_status":
+                self.store.audit(self.clock(), "cli", actor, op, result["state"])
+            for step in result["steps"]:
+                step["label"] = self.labels[step["zone"]]
+            return result
+        if op == "doctor":
+            status = self.status()
+            return {**status, "actions": maintenance(self.config, status, self.health)}
+        if op == "contacts_start":
+            if self.state.phase != "disarmed":
+                return {"ok": False, "error": "Disarm before starting a contact test."}
+            return {"ok": True, **contact_test.start(self.store, self.clock(), actor=actor)}
+        if op == "contacts_status":
+            return {"ok": True, **contact_test.status(self.store, self.clock())}
+        if op == "commission_record":
+            try:
+                return commission_record(
+                    self.config.database,
+                    actor=actor,
+                    **{k: v for k, v in request.items() if k != "op"},
+                )
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": "Unknown operator command"}
+
+    async def confirm_contact(self, run_id: str, contact: str) -> bool:
+        return contact_test.confirm(self.store, run_id, contact, self.clock())
+
+    def keypad_connection(self, online: bool) -> None:
+        self.keypad_online = online
 
     async def acknowledge(self, incident_id: str) -> bool:
         return self.apply(Event(kind="ack", incident_id=incident_id), "ntfy", "ack_token")["ok"]
@@ -181,6 +305,8 @@ class Alarm:
         seen_at: float | None,
     ):
         if zone.startswith("presence/"):
+            if self.walk.active:
+                return
             device = zone.removeprefix("presence/")
             if online is False:
                 self.presence.offline(device)
@@ -188,6 +314,8 @@ class Alarm:
                 self.presence.report(device, opened, seen_at, self.clock())
             return
         if online is not None:
+            if online is False and zone in self.sensors:
+                self.walk.cancel(f"{self.labels[zone]} went offline. Restore it and start again.")
             self.apply(Event(kind="online" if online else "offline", zone=zone), "zigbee", zone)
         else:
             event = (
@@ -200,7 +328,7 @@ class Alarm:
                 if opened is not None
                 else Event(kind="tick")
             )
-            self.apply(
+            result = self.apply(
                 event,
                 "zigbee",
                 zone,
@@ -210,3 +338,5 @@ class Alarm:
                     "battery": battery,
                 },
             )
+            if result["ok"] and opened is not None:
+                self.walk.report(zone, opened, seen_at)

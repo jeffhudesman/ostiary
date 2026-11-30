@@ -16,6 +16,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from .. import contact_test
 from .notify import verify_ack
 
 Command = Callable[[dict, str, str], Awaitable[dict]]
@@ -26,7 +27,30 @@ MAX_REQUEST = 4096
 def _operator_request(line: bytes) -> dict:
     value = json.loads(line)
     if isinstance(value, dict):
-        if value == {"op": "status"} or value == {"op": "disarm"}:
+        op = value.get("op")
+        if not isinstance(op, str):
+            raise TypeError("unknown command")
+        if set(value) == {"op"} and op in {
+            "status",
+            "disarm",
+            "doctor",
+            "walk_start",
+            "walk_status",
+            "walk_stop",
+            "contacts_start",
+            "contacts_status",
+        }:
+            return value
+        if op == "set_pin" and set(value) == {"op", "pin"} and isinstance(value["pin"], str):
+            return value
+        if op == "commission_record" and (
+            value == {"op": op, "action": "show"}
+            or (
+                set(value) == {"op", "action", "check", "result", "evidence"}
+                and value["action"] == "set"
+                and all(isinstance(v, str) for v in value.values())
+            )
+        ):
             return value
         if value.get("op") == "arm" and value.get("mode") in ("home", "away"):
             zones = value.get("bypass", [])
@@ -50,7 +74,7 @@ async def _serve_operator(reader, writer, command: Command) -> None:
             if not line.endswith(b"\n"):
                 raise ValueError("incomplete request")
             request = _operator_request(line)
-        except (ValueError, RecursionError, TimeoutError):
+        except (ValueError, TypeError, RecursionError, TimeoutError):
             response = {"ok": False, "error": "invalid operator request"}
         else:
             response = await command(request, "cli", f"uid:{uid}")
@@ -97,40 +121,65 @@ async def local_control(path: Path, command: Command) -> AsyncIterator[None]:
         os.close(directory)
 
 
-def ack_app(secret, acknowledge, rejected, clock=time.time) -> web.Application:
-    """Accept only incident-scoped POSTs. Disarm has no HTTP route."""
+def ack_app(
+    secret, acknowledge, rejected, clock=time.time, *, confirm_contact=None
+) -> web.Application:
+    """Incident and contact-test callbacks each require a separately scoped token."""
 
     async def handle(request: web.Request) -> web.Response:
-        incident = request.match_info["incident"]
+        testing = "contact" in request.match_info
         raw_expiry = request.headers.get("X-Ostiary-Expiry", "")
-        authorization = request.headers.get("Authorization", "")
-        scheme, _, token = authorization.partition(" ")
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        valid = False
         if (
-            len(raw_expiry) > 12
-            or not raw_expiry.isascii()
-            or not raw_expiry.isdecimal()
-            or scheme != "Bearer"
-            or not verify_ack(secret, incident, int(raw_expiry), token, clock())
+            len(raw_expiry) <= 12
+            and raw_expiry.isascii()
+            and raw_expiry.isdecimal()
+            and scheme == "Bearer"
         ):
-            await rejected("invalid or expired acknowledgement")
+            expiry = int(raw_expiry)
+            if testing:
+                run_id, contact = request.match_info["run"], request.match_info["contact"]
+                valid = contact_test.verify(secret, run_id, contact, expiry, token, clock())
+            else:
+                incident = request.match_info["incident"]
+                valid = verify_ack(secret, incident, expiry, token, clock())
+        label = "contact test" if testing else "acknowledgement"
+        if not valid:
+            await rejected(f"invalid or expired {label}")
             raise web.HTTPForbidden()
-        if not await acknowledge(incident):
-            await rejected("stale or replayed acknowledgement")
+        accepted = (
+            await confirm_contact(run_id, contact) if testing else await acknowledge(incident)
+        )
+        if not accepted:
+            await rejected(f"stale or replayed {label}")
             raise web.HTTPConflict()
         return web.Response(status=204)
 
     app = web.Application(client_max_size=1024)
     app.router.add_post("/ack/{incident:[A-Za-z0-9_-]{1,128}}", handle)
+    if confirm_contact is not None:
+        app.router.add_post("/contact-test/{run:[0-9a-f]{32}}/{contact:primary|secondary}", handle)
     return app
 
 
 @asynccontextmanager
 async def ack_server(
-    host: str, port: int, secret: bytes, acknowledge, rejected, clock=time.time
+    host: str,
+    port: int,
+    secret: bytes,
+    acknowledge,
+    rejected,
+    clock=time.time,
+    *,
+    confirm_contact=None,
 ) -> AsyncIterator[None]:
     if not ipaddress.ip_address(host).is_loopback:
         raise ValueError("bind acknowledgements to loopback behind Tailscale Serve")
-    runner = web.AppRunner(ack_app(secret, acknowledge, rejected, clock), access_log=None)
+    runner = web.AppRunner(
+        ack_app(secret, acknowledge, rejected, clock, confirm_contact=confirm_contact),
+        access_log=None,
+    )
     await runner.setup()
     try:
         await web.TCPSite(runner, host, port).start()

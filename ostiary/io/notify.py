@@ -13,6 +13,7 @@ from urllib.parse import quote, urlsplit
 import aiohttp
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ostiary import contact_test
 from ostiary.store import Pending, Store
 
 log = logging.getLogger(__name__)
@@ -118,6 +119,43 @@ def notification(
     return body
 
 
+def contact_notification(
+    item: Pending,
+    store: Store,
+    config: NotifyConfig,
+    key: bytes,
+    now: float,
+) -> dict | None:
+    run = contact_test.status(store, now)
+    if run["state"] != "pending":
+        return None
+    run_id = run["run_id"]
+    for contact, state in run["contacts"].items():
+        if item.dedupe_key == f"test/{run_id}/{contact}" and state == "queued":
+            expiry = run["expires_at"]
+            return {
+                "topic": config.topic if contact == "primary" else config.escalation_topic,
+                "title": "Ostiary contact test",
+                "message": f"{contact.capitalize()} contact test. Tap Confirm test before "
+                f"{_stamp(expiry)}.\nRef {item.dedupe_key}",
+                "priority": 3,
+                "actions": [
+                    {
+                        "action": "http",
+                        "label": "Confirm test",
+                        "method": "POST",
+                        "url": f"{config.ack_url.removesuffix('/ack')}/contact-test/{run_id}/{contact}",
+                        "headers": {
+                            "Authorization": "Bearer "
+                            + contact_test.signature(key, run_id, contact, expiry),
+                            "X-Ostiary-Expiry": str(expiry),
+                        },
+                    }
+                ],
+            }
+    return None
+
+
 async def deliver_pending(
     store: Store,
     config: NotifyConfig,
@@ -125,20 +163,26 @@ async def deliver_pending(
     token: str,
     ack_key: bytes,
     clock: Callable[[], float],
+    *,
+    contact_tests: bool | None = None,
 ) -> bool:
     """Attempt both contacts even when one topic is unavailable."""
-    blocked: set[str] = set()
+    blocked = set()
     after = 0
-    while rows := store.pending(32, after_id=after):
+    while rows := store.pending(32, after_id=after, contact_tests=contact_tests):
         for item in rows:
             after = item.id
-            state = (store.load() or {}).get("state", {})
-            body = notification(item, state, config, ack_key, clock())
+            testing = item.kind == "contact_test"
+            if testing:
+                body = contact_notification(item, store, config, ack_key, clock())
+            else:
+                state = (store.load() or {}).get("state", {})
+                body = notification(item, state, config, ack_key, clock())
             if body is None:
                 store.skipped(item.id, clock())
                 continue
             topic = body["topic"]
-            if topic in blocked:
+            if (testing, topic) in blocked:
                 continue
             try:
                 async with session.post(
@@ -160,7 +204,7 @@ async def deliver_pending(
             except (aiohttp.ClientError, OSError, TimeoutError, ValueError):
                 # Exception text, URLs and response bodies may contain credentials.
                 log.warning("ntfy did not confirm %s notification %s", item.kind, item.id)
-                blocked.add(topic)
+                blocked.add((testing, topic))
                 continue
             store.delivered(item.id, clock())
         await asyncio.sleep(0)
@@ -174,9 +218,24 @@ async def run_notifier(
     ack_key: bytes,
     clock: Callable[[], float] = time.time,
 ) -> None:
-    backoff = 1
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=6)) as session:
-        while True:
-            success = await deliver_pending(store, config, session, token, ack_key, clock)
-            backoff = 1 if success else min(backoff * 2, 30)
-            await asyncio.sleep(backoff)
+
+        async def worker(contact_tests: bool):
+            backoff = 1
+            while True:
+                success = await deliver_pending(
+                    store,
+                    config,
+                    session,
+                    token,
+                    ack_key,
+                    clock,
+                    contact_tests=contact_tests,
+                )
+                backoff = 1 if success else min(backoff * 2, 30)
+                await asyncio.sleep(backoff)
+
+        # A stalled test publish or retry never holds up alarm traffic.
+        async with asyncio.TaskGroup() as workers:
+            workers.create_task(worker(False))
+            workers.create_task(worker(True))
