@@ -1,5 +1,7 @@
 # Ostiary
 
+**Ostiary has been tested in simulation. Validation on the reference hardware is still pending.**
+
 Ostiary runs a home intrusion alarm on a Raspberry Pi. A Python daemon reads enrolled Zigbee2MQTT sensors through a local Mosquitto broker, operates a timed siren, and keeps alarm state and pending notifications in SQLite. The wired entry keypad, local CLI and optional protected disarm switch work without a phone. Raspberry Pi deployment requires the physical checks below.
 
 ## For the household

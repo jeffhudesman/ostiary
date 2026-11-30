@@ -9,6 +9,7 @@ build/
 dist/
 .env
 *.env
+household.yaml
 *.db*
 *.sqlite*
 *.pem
