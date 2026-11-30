@@ -1,0 +1,30 @@
+[Unit]
+Description=Ostiary local alarm
+Wants=mosquitto.service zigbee2mqtt.service
+After=mosquitto.service
+
+[Service]
+Type=simple
+User=ostiary
+Group=ostiary
+ExecStart=/opt/ostiary/.venv/bin/ostiaryd --config /etc/ostiary/config.yaml --env-file /etc/ostiary/ostiary.env
+Restart=on-failure
+RestartSec=3s
+StateDirectory=ostiary
+StateDirectoryMode=0700
+RuntimeDirectory=ostiary
+WorkingDirectory=/run/ostiary
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

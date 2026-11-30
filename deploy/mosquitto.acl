@@ -1,0 +1,16 @@
+user zigbee2mqtt
+topic readwrite zigbee2mqtt/#
+
+user ostiary
+topic read zigbee2mqtt/bridge/state
+topic read zigbee2mqtt/front_door
+topic read zigbee2mqtt/front_door/availability
+topic read zigbee2mqtt/hall_motion
+topic read zigbee2mqtt/hall_motion/availability
+topic read zigbee2mqtt/hall_siren/availability
+topic write zigbee2mqtt/hall_siren/set
+topic read ostiary/command
+
+# Optional external arm controller, using a separate broker credential + HMAC.
+user ostiary-controller
+topic write ostiary/command

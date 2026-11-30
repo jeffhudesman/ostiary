@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ostiary"
+version = "0.1.0"
+description = "A local Raspberry Pi intrusion alarm using Zigbee2MQTT"
+requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+dependencies = ["aiomqtt>=2.3,<3", "pydantic>=2.8,<3", "PyYAML>=6.0,<7", "aiohttp>=3.10,<4"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "pytest-asyncio>=0.24,<2", "ruff>=0.9,<1", "mypy>=1.13,<2"]
+gpio = ["gpiozero>=2,<3"]
+
+[project.scripts]
+ostiary = "ostiary.cli:main"
+ostiaryd = "ostiary.main:main"
+
+[tool.setuptools.packages.find]
+include = ["ostiary*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+markers = ["integration: real Mosquitto broker test"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.11"
+strict = true

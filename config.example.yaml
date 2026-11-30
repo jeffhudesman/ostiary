@@ -1,0 +1,46 @@
+# Set report_interval to the longest observed routine check-in on YOUR bench
+# and add a margin in seconds. These are examples, not model measurements.
+sensors:
+  - name: front_door
+    device: front_door
+    model: Aqara door/window contact
+    kind: entry
+    property: contact
+    report_interval: 3600
+    margin: 1800
+    entry_delay: 30
+  - name: hallway
+    device: hall_motion
+    model: Aqara P1
+    kind: interior
+    property: occupancy
+    report_interval: 7200
+    margin: 3600
+
+mqtt:
+  host: 127.0.0.1
+  port: 1883
+  username: ostiary
+notify:
+  base_url: http://127.0.0.1:2586
+  topic: ostiary-primary
+  escalation_topic: ostiary-secondary
+  ack_url: https://alarm.YOUR-TAILNET.ts.net/ack
+  ack_port: 8391
+  ack_ttl: 600
+exit_delay: 45
+escalation_delay: 120
+low_battery: 20
+siren:
+  model: HEIMAN HS2WD-E
+  device: hall_siren
+  duration: 90
+  bench_verified: false
+# Set to BCM pin for a protected, inside-only, active-low disarm button.
+button_pin: null
+presence:
+  enabled: false
+  devices: []
+  grace: 300
+  freshness: 900
+  mode: away

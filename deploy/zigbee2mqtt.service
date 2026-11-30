@@ -1,0 +1,25 @@
+[Unit]
+Description=Zigbee2MQTT for Ostiary
+Wants=network-online.target mosquitto.service
+After=network-online.target mosquitto.service
+
+[Service]
+Type=simple
+User=zigbee2mqtt
+Group=zigbee2mqtt
+WorkingDirectory=/opt/zigbee2mqtt
+Environment=ZIGBEE2MQTT_DATA=/var/lib/zigbee2mqtt
+ExecStart=/usr/bin/node /opt/zigbee2mqtt/index.js
+StateDirectory=zigbee2mqtt
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=10s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
