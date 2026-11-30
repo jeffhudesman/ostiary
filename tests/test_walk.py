@@ -97,3 +97,41 @@ def test_backward_clock_cancels_test(setup):
     walk.start("disarmed", LINKS)
     clocks[0] -= 1
     assert walk.status()["state"] == "cancelled"
+
+
+def test_motion_timeout_only_counts_after_matching_live_activation(setup):
+    clocks, walk = setup
+    walk.start("disarmed", LINKS)
+    clocks[0] = 110
+    walk.report("motion", False, 107)  # an unpaired timeout cannot start a step
+    walk.report("motion", True, 109)
+    walk.report("motion", False, 109)  # no later delivery yet
+    assert walk.status()["steps"][1]["step"] == "clear"
+    clocks[0] = 112
+    walk.report("motion", True, 112)
+    clocks[0] = 115
+    walk.report("motion", False, 109)  # timeout from an earlier activation
+    assert walk.status()["steps"][1]["clear_source"] is None
+    walk.report("motion", False, 112)
+    motion = walk.status()["steps"][1]
+    assert (motion["active_at"], motion["cleared_at"]) == (109, 115)
+    assert motion["clear_source"] == "converter_timeout" and "timeout" in motion["instruction"]
+
+
+def test_equal_timestamp_exception_preserves_other_sensor_and_freshness_checks(setup):
+    clocks, walk = setup
+    walk.start("disarmed", LINKS)
+    clocks[0] = 101
+    for name in ("motion", "door"):
+        walk.report(name, True, 101)
+    clocks[0] = 105
+    walk.report("door", False, 101)
+    assert walk.status()["steps"][0]["step"] == "clear"
+    walk.report("door", False, 104)
+    door = walk.status()["steps"][0]
+    assert door["clear_source"] == "device_report" and door["cleared_at"] == 104
+    clocks[0] = 142
+    walk.report("motion", False, 101)
+    assert walk.status()["steps"][1]["step"] == "clear"
+    walk.report("motion", False, 141)
+    assert walk.status()["steps"][1]["clear_source"] == "device_report"

@@ -13,6 +13,9 @@ SessionState = Literal["idle", "active", "passed", "cancelled", "expired", "stop
 Step = Literal["activate", "clear", "passed", "excluded"]
 
 
+ClearSource = Literal["device_report", "converter_timeout"]
+
+
 class StepView(TypedDict):
     zone: str
     property: str
@@ -20,6 +23,7 @@ class StepView(TypedDict):
     instruction: str
     active_at: float | None
     cleared_at: float | None
+    clear_source: ClearSource | None
 
 
 class WalkStatus(TypedDict, total=False):
@@ -52,6 +56,8 @@ class Observation:
     active_at: float | None = None
     cleared_at: float | None = None
     last_report: float | None = None
+    activation_received_at: float | None = None
+    clear_source: ClearSource | None = None
 
     @property
     def excluded(self) -> bool:
@@ -61,6 +67,9 @@ class Observation:
         step: Step
         if self.excluded:
             step, instruction = "excluded", "Leave this tamper or 24-hour sensor undisturbed."
+        elif self.clear_source == "converter_timeout":
+            step = "passed"
+            instruction = "Motion was reported. The unchanged sensor timestamp indicates a Zigbee2MQTT timeout."
         elif self.cleared_at is not None:
             step, instruction = "passed", "Activation and return to normal were observed."
         elif self.active_at is not None:
@@ -74,6 +83,7 @@ class Observation:
             instruction=instruction,
             active_at=self.active_at,
             cleared_at=self.cleared_at,
+            clear_source=self.clear_source,
         )
 
 
@@ -165,19 +175,33 @@ class WalkTest:
         if observation is None or observation.excluded or observation.cleared_at is not None:
             return
         assert self._start is not None
-        age = self._clock() - reported_at
+        received_at = self._clock()
+        age = received_at - reported_at
         if (
             not math.isfinite(reported_at)
             or reported_at <= self._start
             or not 0 <= age <= observation.sensor.freshness
-            or (observation.last_report is not None and reported_at <= observation.last_report)
+            or (observation.last_report is not None and reported_at < observation.last_report)
+        ):
+            return
+        same_stamp = reported_at == observation.last_report
+        # A Zigbee2MQTT occupancy timeout can retain the last radio timestamp.
+        # Keep its later receipt time in the walk evidence only.
+        if same_stamp and (
+            opened
+            or observation.sensor.property != "occupancy"
+            or observation.activation_received_at is None
+            or received_at <= observation.activation_received_at
         ):
             return
         observation.last_report = reported_at
-        if opened and observation.active_at is None:
-            observation.active_at = reported_at
-        elif not opened and observation.active_at is not None:
-            observation.cleared_at = reported_at
+        if opened:
+            observation.activation_received_at = received_at
+            if observation.active_at is None:
+                observation.active_at = reported_at
+        elif observation.active_at is not None:
+            observation.clear_source = "converter_timeout" if same_stamp else "device_report"
+            observation.cleared_at = received_at if same_stamp else reported_at
             if all(item.excluded or item.cleared_at is not None for item in self._zones.values()):
                 self._state = "passed"
                 self._reason = "Observed activation and return to normal for every testable zone."

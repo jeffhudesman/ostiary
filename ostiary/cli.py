@@ -6,6 +6,7 @@ import json
 import socket
 import sys
 import warnings
+from importlib.metadata import version
 from pathlib import Path
 
 from .io.local import DEFAULT_SOCKET
@@ -57,6 +58,7 @@ def _show(op: str, result: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ostiary")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('ostiary')}")
     parser.add_argument("--socket", type=Path, default=DEFAULT_SOCKET)
     parser.add_argument("--json", action="store_true", help="print the machine-readable response")
     commands = parser.add_subparsers(dest="op", required=True)

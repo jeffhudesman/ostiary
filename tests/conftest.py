@@ -1,10 +1,25 @@
+import asyncio
 import secrets
 import shutil
-import socket
 import subprocess
-import time
 
+import aiomqtt
 import pytest
+
+
+async def _wait_for_broker(host: str, port: int, password: str) -> None:
+    # Docker can accept a TCP connection before Mosquitto can authenticate
+    # a client. Wait for the broker's PUBACK through the published port.
+    async with asyncio.timeout(10):
+        while True:
+            try:
+                async with aiomqtt.Client(
+                    host, port, username="fixture", password=password, timeout=1
+                ) as probe:
+                    await probe.publish("fixture/readiness", b"ready", qos=1, retain=False)
+                break
+            except aiomqtt.MqttError:
+                await asyncio.sleep(0.05)
 
 
 @pytest.fixture
@@ -49,15 +64,7 @@ exec mosquitto -c /tmp/broker.conf
         ).strip()
         host, port_text = address.rsplit(":", 1)
         port = int(port_text)
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                with socket.create_connection((host, port), timeout=0.5):
-                    break
-            except OSError:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.05)
+        asyncio.run(_wait_for_broker(host, port, password))
         yield host, port, "fixture", password
     finally:
         subprocess.run(["docker", "rm", "-f", container], capture_output=True, check=True)

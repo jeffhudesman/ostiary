@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 from contextlib import AsyncExitStack
+from importlib.metadata import version
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -78,6 +79,7 @@ async def run(config: Config, secrets: dict[str, str]) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="ostiaryd")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('ostiary')}")
     parser.add_argument("--config", type=Path, default=Path("/etc/ostiary/config.yaml"))
     parser.add_argument("--env-file", type=Path, default=Path("/etc/ostiary/ostiary.env"))
     args = parser.parse_args(argv)

@@ -2,6 +2,19 @@
 
 **Status: unrun.** Copy this checklist for each installation. Record the tester, date, Ostiary revision, Pi OS release, Zigbee2MQTT and Mosquitto versions, device models/firmware, sensor freshness thresholds, UPS model/load, incident IDs and measured times. Keep the record private if it identifies the household. Fill in observed values and a pass/fail for each test. A software test result cannot substitute for these measurements.
 
+## First household trial
+
+Recruit one installer who did not develop Ostiary and one resident who will use the entry station. Give the installer the beta release link and [Pi installation guide](../../deploy/README.md#install-the-beta-archive). Start with a fresh Pi and keep an existing alarm or agreed household fallback available during the trial.
+
+| Who | Trial task | What to write in the private trial record |
+|---|---|---|
+| Installer | Download the tagged source archive, install it and start the services from the guide. Enroll the sensors, keypad and two contacts. | Tag, actual kit and firmware, time to first usable status, any missing step, and every place where the author or an undocumented command was needed. |
+| Installer with resident | Run doctor and commission, explain the named doors/zones, then hand the station over. Test door and motion reports, feedback and both recipients' confirmation buttons. | Observed display/tones and report intervals, actual recipient confirmations, unclear prompts, and assistance required. |
+| Resident | Using only the household guide, arm Home and Away, deal with an open door, leave, return and disarm with the PIN while the phone is put away. | Which steps the resident completed independently, any unexpected alarm/refusal, and the wording or feedback they needed. Keep the PIN private. |
+| Installer with resident | Run the following physical checks under supervision, including siren cutoff, WAN loss, UPS runtime and recovery with a pending alert. | Actual elapsed times, observed state after recovery, and a pass, fail or pending result for each check. Record a partially run test as pending and describe how far it got. |
+
+Use `ostiary commission-record` for private kit observations. Keep a short trial note for timing and usability feedback. Before returning the system to service, review every failed or pending item with the resident. For project feedback, share only the release tag, affected step, expected/observed behavior and whether help was needed. Omit home layout, device identities, credentials and notifications.
+
 ## Reference kit under test
 
 | Part | Candidate for this build | Evidence to collect |

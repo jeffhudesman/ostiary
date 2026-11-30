@@ -1,8 +1,14 @@
 # Ostiary
 
-**Ostiary has been tested in simulation. Validation on the reference hardware is still pending.**
+**Beta for supervised testing.** Ostiary has been tested in software. The reference kit still needs an independent installation, a household trial, and physical verification.
 
 Ostiary runs a home intrusion alarm on a Raspberry Pi. A Python daemon reads enrolled Zigbee2MQTT sensors through a local Mosquitto broker, operates a timed siren, and keeps alarm state and pending notifications in SQLite. The wired entry keypad, local CLI and optional protected disarm switch work without a phone. Raspberry Pi deployment requires the physical checks below.
+
+## Try the Raspberry Pi beta
+
+Use the **v0.2.0b1** GitHub prerelease for the trial. Its **Source code (tar.gz)** and **Source code (zip)** archives contain the program, systemd units, broker configuration, example settings and hardware checklists. The Pi guide uses the tar.gz archive on a fresh 64-bit Raspberry Pi OS installation and places the complete kit in `/opt/ostiary`. [Beta release](https://github.com/jeffhudesman/ostiary/releases/tag/v0.2.0b1) · [Install on the Pi](deploy/README.md#install-the-beta-archive)
+
+Have someone who did not build Ostiary follow the guide with a household member. Record which steps they could complete independently, where they needed help, and the real measurements. [First household trial](tests/physical/README.md#first-household-trial)
 
 ## For the household
 
@@ -18,7 +24,7 @@ An installer can commission the kit from the Pi console:
 | `ostiary doctor` | Shows current faults and what to do about each one. |
 | `ostiary commission-record show` | Shows the installed kit's outstanding hardware checks and recorded observations. |
 
-Install the reviewed configuration and start the daemon before running the live checks. The original CLI commands and configurations are supported. For installation, battery or sensor replacement, backups, software updates and Pi recovery, see the [installer walkthrough](deploy/setup.md) and [maintenance instructions](docs/homeowner.md).
+Install the reviewed configuration and start the daemon before running the live checks. For installation, battery or sensor replacement, backups, software updates and Pi recovery, see the [installer walkthrough](deploy/setup.md) and [maintenance instructions](docs/homeowner.md).
 
 ## Run the software checks
 
@@ -37,7 +43,7 @@ The end-to-end test operates the installed CLI, arms a contact, interrupts the d
 
 ## Install and operate
 
-Follow the [Pi installation guide](deploy/README.md) for accounts, broker ACLs, Zigbee2MQTT, ntfy, the systemd units, GPIO and Tailscale. Start with [config.example.yaml](config.example.yaml). Replace the example freshness windows with measured values, enter the phone-reachable tailnet acknowledgement URL ending in `/ack`, and configure the protected GPIO switch. GPIO pin numbering is BCM. The daemon reads four plain `NAME=value` lines from its service-owned, mode-0600 `/etc/ostiary/ostiary.env`:
+Follow the [Pi installation guide](deploy/README.md) for accounts, broker ACLs, Zigbee2MQTT, ntfy, the systemd units, GPIO and Tailscale. Start with [config.example.yaml](config.example.yaml). Replace the example freshness windows with measured values, enter the phone-reachable tailnet acknowledgement URL ending in `/ack`, and configure the entry station you installed. GPIO pin numbering is BCM. The daemon reads four plain `NAME=value` lines from its service-owned, mode-0600 `/etc/ostiary/ostiary.env`:
 
 | Name | Value to provision |
 | --- | --- |
@@ -61,7 +67,7 @@ The bypass example assumes an enrolled zone named `workshop_window`. Repeat `--b
 
 - **Arming.** Required zones must be closed and fresh. The CLI names open or unknown zones. A named bypass expires on disarm. The exit deadline rechecks all required zones so someone can leave and close the entry door. Arming requires a working broker and coordinator. Interior zones are active in away mode. A 24-hour tamper zone is active even when disarmed and cannot be bypassed.
 - **Entry delay.** An entry contact starts one countdown. Subsequent entry and interior events preserve that deadline. An instant or tamper event triggers immediately. Loss of supervision while armed warns once per loss episode; setting `trigger_on_unknown: true` on a zone makes the loss trigger an incident.
-- **Cutoff.** An incident stays triggered until disarm. The HEIMAN HS2WD-E command carries the remaining duration to the original cutoff. On reconnect after cutoff the daemon requests stop. The example disables siren commands until commissioning. Choose a protected button location for phone-free disarm.
+- **Cutoff.** An incident stays triggered until disarm. The HEIMAN HS2WD-E command carries the remaining duration to the original cutoff. On reconnect after cutoff the daemon requests stop. The example disables siren commands until commissioning. Commission the keypad or protected key switch for phone-free disarm.
 - **Notifications.** Self-hosted ntfy is the default. Its Acknowledge button calls an incident-specific POST over Tailscale. Acknowledgement stops further escalation for that incident while the local alarm continues. Escalation defaults to two minutes. Queued incident alerts show the original event time, incident ID, delivery reference and state at publication. A phone can receive a previously published message later. Using ntfy.sh shares notification content with that provider.
 - **Recovery.** A single SQLite transaction writes the alarm snapshot, deadlines, audit and outbox. Delivery retries until ntfy confirms receipt; a crash can produce a duplicate with the same reference. The daemon evaluates overdue timers on startup. Restart or link loss invalidates old positions until a fresh report arrives. A detected backward clock jump invalidates readings, cancels pending arming and ends a pending entry delay conservatively. Supply a reliable clock through power loss.
 - **Health.** Device activity drives silent-sensor warnings; a battery-only report does not establish door position. Per-sensor freshness uses the measured reporting interval plus a margin. The daemon also reports low battery, transport loss, recovery and a weekly summary. With WAN down, local sensing, arming, siren commands, GPIO disarm and audit continue while the local power chain is intact.

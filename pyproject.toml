@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ostiary"
-version = "0.2.0"
+version = "0.2.0b1"
 description = "A local Raspberry Pi intrusion alarm using Zigbee2MQTT"
 requires-python = ">=3.11"
 license = {text = "Apache-2.0"}

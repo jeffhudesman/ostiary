@@ -88,9 +88,10 @@ async def test_zigbee_and_siren_across_coordinator_loss(mqtt_broker):
         siren_seconds=lambda: max(0, 1050 - now[0]),
         clock=lambda: now[0],
     )
-    with pytest.raises(aiomqtt.MqttError):
+    with pytest.raises(aiomqtt.MqttCodeError) as denied:
         async with aiomqtt.Client(host, port):
             pytest.fail("broker admitted an anonymous client")
+    assert denied.value.rc in (5, 0x87)  # MQTT 3.1.1 and MQTT 5 Not Authorized codes.
     async with aiomqtt.Client(host, port, username=user, password=password) as z2m:
         await z2m.subscribe(f"{BASE}/warning/set")
         await z2m.publish(f"{BASE}/bridge/state", '{"state":"online"}', qos=1, retain=True)
