@@ -1,14 +1,22 @@
 # Living with Ostiary
 
-Put a printed card near the entry station with the household's names for Home, Away and Disarm, the entry time, who gets alarm notifications, and how to reach your local operator. Keep the PIN off the card. Before relying on the alarm, practice leaving and returning with every person who uses that entrance.
+Print the [one-page entry station card (PDF)](household-card.pdf). Fill in your entry delay and whom to call, then place it near the keypad. Keep your PIN off the card. Before relying on the alarm, practice leaving and returning with every person who uses that entrance.
 
 ## Everyday use
 
+- **Before arming**, check Home and Away on the disarmed display. An active hallway motion sensor can prevent Away arming while Home is ready. If a door is open, close it. If its state is unknown, open and close it while disarmed and check the display again.
 - **Leaving:** close the doors and windows, press the keypad's Away (−) key, leave during the countdown and close the entry door. Confirm the station reached Armed Away. A refusal names a door that is open or a sensor whose position is unknown. Close or test it and try again.
 - **Staying home:** press Home (+) and wait for Armed Home. Entry contacts still protect the perimeter; interior motion is ignored in Home mode.
+- **While armed**, check the keypad for bypassed zones. It names each zone left unprotected for this arming cycle. Disarming clears those bypasses.
 - **Returning:** enter the household PIN, then press Enter before the entry countdown ends. Check for Disarmed. Backspace corrects a digit; the decimal key clears the entry. Entry tones give the countdown locally even when phones are offline.
 - **Alarm sounding:** consider personal safety first. A contact's Acknowledge button records that someone has seen this incident. Local disarm ends the incident. A timed siren can already be silent while the system still says Triggered.
 - **Keypad unavailable:** an authorized operator at the Pi can use `ostiary disarm`. This works without the broker or internet. Tailnet SSH is an alternative when connected. If the Pi itself fails, its keypad and CLI are unavailable; follow the recovery procedure below. Only the installed siren's tested hardware timer can end an already-running warning independently.
+
+## What happened?
+
+From an authorized operator login, run `ostiary history`. It shows the latest 20 household alarm events from oldest to newest, with dates and local times. To focus on the last few, use `ostiary history --limit 5`. For example, after an unexpected alarm you can see which entry started the countdown, when the alarm triggered, and how it was disarmed.
+
+When you upgrade an existing installation, earlier events have shorter descriptions, such as “Entry countdown started.” New events include the door or sensor name when available.
 
 ## When the system needs attention
 

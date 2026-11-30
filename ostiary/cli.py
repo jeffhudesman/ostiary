@@ -6,10 +6,12 @@ import json
 import socket
 import sys
 import warnings
+from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
 
 from .io.local import DEFAULT_SOCKET
+from .store import HISTORY_DEFAULT, HISTORY_MAX
 
 
 def request(path: Path, body: dict) -> dict:
@@ -27,6 +29,12 @@ def request(path: Path, body: dict) -> dict:
 def _show(op: str, result: dict) -> None:
     if not result["ok"]:
         print(result.get("message") or result.get("error", "Request refused."), file=sys.stderr)
+    elif op == "history":
+        if not result["events"]:
+            print("No household alarm events recorded yet.")
+        for event in result["events"]:
+            when = datetime.fromtimestamp(event["at"]).astimezone()
+            print(f"{when:%Y-%m-%d %H:%M:%S %Z}  {event['message']}")
     elif op == "doctor":
         print(result["homeowner_message"])
         for action in result["actions"]:
@@ -63,6 +71,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="print the machine-readable response")
     commands = parser.add_subparsers(dest="op", required=True)
     commands.add_parser("status", help="show alarm state and zones")
+    history = commands.add_parser(
+        "history", help="show recent household alarm events in local time"
+    )
+    history.add_argument(
+        "--limit",
+        type=int,
+        default=HISTORY_DEFAULT,
+        metavar="N",
+        help=f"show the last N events, 1–{HISTORY_MAX} (default: {HISTORY_DEFAULT})",
+    )
     commands.add_parser("disarm", help="disarm and stop the siren")
     arm = commands.add_parser("arm")
     arm.add_argument("mode", choices=("home", "away"))
@@ -100,7 +118,11 @@ def main(argv: list[str] | None = None) -> int:
             return commission(lambda body: request(args.socket, body))
         op = args.op.replace("-", "_")
         body = {"op": op}
-        if op == "arm":
+        if op == "history":
+            if not 1 <= args.limit <= HISTORY_MAX:
+                parser.error(f"--limit must be between 1 and {HISTORY_MAX}")
+            body["limit"] = args.limit
+        elif op == "arm":
             body.update(mode=args.mode, bypass=args.bypass)
         elif op == "set_pin":
             # getpass normally falls back to echoing on stdin. Fail closed without a tty.

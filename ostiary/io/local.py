@@ -17,6 +17,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .. import contact_test
+from ..store import HISTORY_DEFAULT, HISTORY_MAX
 from .notify import verify_ack
 
 Command = Callable[[dict, str, str], Awaitable[dict]]
@@ -30,6 +31,10 @@ def _operator_request(line: bytes) -> dict:
         op = value.get("op")
         if not isinstance(op, str):
             raise TypeError("unknown command")
+        if op == "history" and set(value) <= {"op", "limit"}:
+            limit = value.get("limit", HISTORY_DEFAULT)
+            if type(limit) is int and 1 <= limit <= HISTORY_MAX:
+                return {"op": "history", "limit": limit}
         if set(value) == {"op"} and op in {
             "status",
             "disarm",

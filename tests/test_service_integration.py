@@ -11,7 +11,7 @@ import pytest
 import yaml
 from aiohttp import web
 from aiohttp.test_utils import TestServer
-from daemon_helpers import cli, daemon, wait_status
+from daemon_helpers import BIN, cli, daemon, wait_status
 
 
 @pytest.mark.integration
@@ -92,6 +92,8 @@ async def test_daemon_recovers_alarm_then_accepts_only_current_ack(
             initial = await cli(sock, "status")
             assert initial["phase"] == "triggered"
             assert initial["incident_id"] in first_push["message"]
+            before_restart = (await cli(sock, "--json", "history"))["events"]
+            assert any("door" in event["message"].lower() for event in before_restart)
         # The context killed the daemon while the primary notification was still undelivered.
         accepting = True
         async with daemon(config_file, env_file) as proc, aiohttp.ClientSession() as session:
@@ -110,3 +112,20 @@ async def test_daemon_recovers_alarm_then_accepts_only_current_ack(
             assert acked["acknowledged"] and acked["phase"] == "triggered"
             assert (await cli(sock, "disarm"))["ok"]
             assert (await cli(sock, "status"))["phase"] == "disarmed"
+            events = (await cli(sock, "--json", "history"))["events"]
+            assert events[: len(before_restart)] == before_restart
+            assert "disarmed" in events[-1]["message"].lower()
+            assert [e["at"] for e in events] == sorted(e["at"] for e in events)
+            command = await asyncio.create_subprocess_exec(
+                str(BIN / "ostiary"),
+                "--socket",
+                str(sock),
+                "history",
+                "--limit",
+                "1",
+                stdout=asyncio.subprocess.PIPE,
+            )
+            output, _ = await command.communicate()
+            assert command.returncode == 0
+            (line,) = output.decode().splitlines()
+            assert line.endswith(events[-1]["message"]) and line[:4].isdigit()

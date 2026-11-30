@@ -138,7 +138,14 @@ class Panel:
             body = self.feedback
         else:
             body = self.status.get("homeowner_message") or "PIN then Enter to disarm."
-        if self.status.get("phase") == "disarmed":
+        bypassed = self.status.get("bypass_labels") or []
+        if bypassed:
+            # Keep the warning visible on every page, even during PIN entry or refusal.
+            footer = f"Bypassed: {len(bypassed)}"
+            exclusions = "Bypassed: " + ", ".join(bypassed) + "."
+            if not body.endswith(exclusions):
+                body += " " + exclusions
+        elif phase == "disarmed":
             footer = "+ Home   - Away"
         else:
             footer = "PIN + Enter: disarm"

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ostiary household keypad card</title>
+<style>
+  @page { size: letter; margin: .52in .65in; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #16282d; background: white; font: 13pt/1.28 "Atkinson Hyperlegible Next", Arial, sans-serif; }
+  main { max-width: 7.2in; margin: auto; }
+  header { border-top: 5pt solid #19404a; padding-top: 8pt; }
+  .brand { color: #19404a; font-size: 12pt; font-weight: bold; letter-spacing: .12em; }
+  h1 { font-size: 30pt; letter-spacing: -.035em; line-height: 1.1; margin: 2pt 0 12pt; }
+  h2 { font-size: 18pt; line-height: 1.1; margin: 0 0 5pt; }
+  p { margin: 0; }
+  section { break-inside: avoid; }
+  .disarm { border: 1.3pt solid #19404a; border-left-width: 5pt; padding: 10pt 13pt; }
+  .action { font-size: 16pt; line-height: 1.35; }
+  .edit { font-size: 12pt; margin-top: 5pt; }
+  kbd { display: inline-block; padding: 0 .28em; border: 1pt solid #56676c; border-bottom-width: 2pt; border-radius: 3pt; font: bold 1em/1.15 "Atkinson Hyperlegible Next", Arial, sans-serif; }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 18pt; padding: 11pt 0 12pt; }
+  .modes h2 { margin-bottom: 6pt; }
+  .modes p { font-size: 12.5pt; }
+  .band { border-top: 1pt solid #78898b; padding: 10pt 0; }
+  dl { margin: 5pt 0 0; }
+  .row { display: grid; grid-template-columns: 1.75in 1fr; gap: 4pt; margin-top: 3pt; }
+  dt { font-weight: bold; }
+  dd { margin: 0; }
+  .help p + p { margin-top: 5pt; }
+  .fill { font-size: 12pt; display: flex; align-items: baseline; gap: 7pt; min-height: 29pt; padding-top: 7pt; }
+  .line { flex: 1; border-bottom: 1pt solid #52656a; height: 11pt; }
+  .short { display: inline-block; width: .65in; border-bottom: 1pt solid #52656a; }
+  @media screen { body { padding: 1.75rem 1rem; } }
+  @media screen and (max-width: 32rem) { .modes { grid-template-columns: 1fr; } .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header><div class="brand">OSTIARY</div><h1>At the alarm keypad</h1></header>
+  <section class="disarm">
+    <h2>Come home and disarm</h2>
+    <p class="action">Type your household PIN, then press <kbd>Enter</kbd>.<br>Check that the screen says <strong>Disarmed</strong>.</p>
+    <p class="edit">Backspace deletes one digit. The decimal key <kbd>.</kbd> clears the entry.</p>
+  </section>
+  <section class="modes" aria-label="Arming">
+    <div><h2><kbd>+</kbd> &nbsp;Home</h2><p>Staying in? Close the protected doors and windows. Press <strong>plus</strong>. Wait for <strong style="white-space:nowrap">Armed - Home</strong>. Interior motion is allowed.</p></div>
+    <div><h2><kbd>−</kbd> &nbsp;Away</h2><p>Leaving? Press <strong>minus</strong>. Leave and close the entry door before the exit countdown ends. Listen for the armed signal.</p></div>
+  </section>
+  <section class="band">
+    <h2>Listen to the keypad</h2>
+    <dl>
+      <div class="row"><dt>1 beep per second</dt><dd>Exit countdown. Finish leaving and close the door.</dd></div>
+      <div class="row"><dt>2 beeps per second</dt><dd>Entry countdown. Disarm before time runs out.</dd></div>
+      <div class="row"><dt>3 short beeps</dt><dd>Arming succeeded. The screen shows Home or Away.</dd></div>
+      <div class="row"><dt>1 long tone</dt><dd>Arming failed at the end of the exit countdown.</dd></div>
+    </dl>
+  </section>
+  <section class="band help">
+    <h2>If you need help</h2>
+    <p><strong>Won’t arm?</strong> Read the zone name on the screen. Close an open door or window. For an <strong>unknown</strong> contact, open and close it once; for motion, walk past, then step away and let it clear. Try arming again.</p>
+    <p><strong>Still unknown or keypad offline?</strong> Call your alarm contact below. The alarm can stay armed when the keypad is offline.</p>
+    <p><strong>Alarm active?</strong> If it’s safe to do so, use your PIN and Enter to disarm. Acknowledging a phone alert leaves the alarm active.</p>
+  </section>
+  <section class="band" aria-label="Household details">
+    <p class="fill"><strong>Entry delay at this door</strong> <span class="short"></span> seconds</p>
+    <p class="fill"><strong>Alarm contact</strong> (name and phone) <span class="line"></span></p>
+    <p class="fill"><strong>Backup contact</strong> (name and phone) <span class="line"></span></p>
+  </section>
+</main>
+</body>
+</html>

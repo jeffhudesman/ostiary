@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from .zones import Mode, Model, Policy, Position, Reading, Zone, zone_state
+from .zones import Mode, Model, Policy, Position, Reading, Zone, blocking_zones, zone_state
 
 Phase = Literal["disarmed", "exit_delay", "armed_home", "armed_away", "entry_delay", "triggered"]
 
@@ -67,13 +67,8 @@ def siren_remaining(state: State, now: float) -> int:
 
 
 def _blockers(state: State, policy: Policy, now: float) -> str:
-    blocked = []
-    for zone in policy.zones:
-        if zone.active(state.mode) and zone.name not in state.bypass:
-            position = zone_state(zone, state.readings.get(zone.name), now)
-            if position != "closed":
-                blocked.append(f"{zone.name} ({position})")
-    return ", ".join(blocked)
+    blocked = blocking_zones(policy.zones, state.readings, state.mode, state.bypass, now)
+    return ", ".join(f"{name} ({position})" for name, position in blocked.items())
 
 
 def _trigger(
@@ -174,11 +169,16 @@ def _sensor(
 ) -> tuple[State, str]:
     previous = state.readings.get(zone.name)
     if event.kind == "online":
-        return state, ""  # Availability alone does not establish position.
-    if event.kind == "offline":
-        if previous is None:
+        # Availability does not make an old contact position fresh.
+        if previous is None or not previous.confirmed_offline:
             return state, ""
-        reading = previous.model_copy(update={"offline": True, "offline_since": now})
+        reading = previous.model_copy(update={"confirmed_offline": False})
+        return state.model_copy(update={"readings": {**state.readings, zone.name: reading}}), ""
+    if event.kind == "offline":
+        previous = previous or Reading(value=None, reported_at=now)
+        reading = previous.model_copy(
+            update={"offline": True, "offline_since": now, "confirmed_offline": True}
+        )
     else:
         at = now if event.reported_at is None else event.reported_at
         if (
@@ -253,7 +253,9 @@ def transition(state: State, event: Event, policy: Policy, now: float, incident_
     if event.kind == "link_down":
         # Withdraw cached positions before a simultaneous exit-deadline readiness check.
         readings = {
-            name: reading.model_copy(update={"offline": True, "offline_since": now})
+            name: reading.model_copy(
+                update={"offline": True, "offline_since": now, "confirmed_offline": False}
+            )
             for name, reading in state.readings.items()
         }
         state = state.model_copy(update={"readings": readings})

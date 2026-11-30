@@ -11,6 +11,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+HISTORY_DEFAULT = 20
+HISTORY_MAX = 100
+
 
 @dataclass(frozen=True)
 class Notice:
@@ -70,6 +73,51 @@ CREATE TABLE IF NOT EXISTS keypad_pin (
 );
 """
 
+_PHASE_MESSAGES = {
+    "disarmed": "Disarmed.",
+    "exit_delay": "Arming countdown started.",
+    "armed_home": "Armed in Home mode.",
+    "armed_away": "Armed in Away mode.",
+    "entry_delay": "Entry countdown started.",
+    "triggered": "Alarm triggered.",
+}
+
+
+def _legacy_summary(event: str, detail: str) -> str | None:
+    """Only translate recognized milestones. Old details can contain private input."""
+    if event not in {"arm", "disarm", "report", "tick", "link_down", "offline", "online", "ack"}:
+        return None
+    change, _, _ = detail.partition(";")
+    before, _, after = change.partition(" -> ")
+    if before not in _PHASE_MESSAGES or after not in _PHASE_MESSAGES:
+        return None
+    if before != after:
+        if after == "disarmed" and before == "exit_delay" and event != "disarm":
+            return "Exit countdown ended without arming."
+        return _PHASE_MESSAGES[after]
+    if event == "ack" and detail == "triggered -> triggered":
+        return "Alarm acknowledged."
+    if event == "arm" and before == "disarmed" and "; mode=" in detail:
+        return "Arming request refused."
+    return None
+
+
+def _upgrade_history(db: sqlite3.Connection) -> None:
+    db.execute("ALTER TABLE audit ADD COLUMN household_message TEXT")
+    last_id = 0
+    while rows := db.execute(
+        "SELECT id,event,detail FROM audit WHERE id>? ORDER BY id LIMIT 512", (last_id,)
+    ).fetchall():
+        db.executemany(
+            "UPDATE audit SET household_message=? WHERE id=?",
+            (
+                (summary, row["id"])
+                for row in rows
+                if (summary := _legacy_summary(row["event"], row["detail"])) is not None
+            ),
+        )
+        last_id = rows[-1]["id"]
+
 
 class Store:
     """One synchronous writer in the asyncio service. CLI clients use its socket."""
@@ -94,11 +142,17 @@ class Store:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=FULL")
             version = self._db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2):
+            if version not in (0, 1, 2, 3):
                 raise ValueError(f"unsupported Ostiary database version {version}")
-            self._db.executescript(
-                "BEGIN IMMEDIATE;\n" + _SCHEMA + "\nPRAGMA user_version=2; COMMIT;"
-            )
+            with self._db:
+                self._db.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA)
+                if version < 3:
+                    _upgrade_history(self._db)
+                self._db.execute(
+                    "CREATE INDEX IF NOT EXISTS household_history ON audit(at, id) "
+                    "WHERE household_message IS NOT NULL"
+                )
+                self._db.execute("PRAGMA user_version=3")
         except BaseException:
             self.close()
             raise
@@ -116,9 +170,38 @@ class Store:
             (at, source, actor, event, detail),
         )
 
-    def audit(self, at: float, source: str, actor: str, event: str, detail: str = "") -> None:
+    def _add_history(self, history: Sequence[tuple[float, str]]) -> None:
+        if history:
+            self._db.executemany(
+                "INSERT INTO audit(at,source,actor,event,detail,household_message) "
+                "VALUES(?,'system','alarm','household_event','',?)",
+                history,
+            )
+
+    def history(self, limit: int = HISTORY_DEFAULT) -> list[dict]:
+        """Return the most recent meaningful events in chronological order."""
+        if type(limit) is not int or not 1 <= limit <= HISTORY_MAX:
+            raise ValueError(f"history limit must be an integer from 1 to {HISTORY_MAX}")
+        rows = self._db.execute(
+            "SELECT at, household_message AS message FROM audit WHERE household_message IS NOT NULL "
+            "ORDER BY at DESC, id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(row) for row in reversed(rows)]
+
+    def audit(
+        self,
+        at: float,
+        source: str,
+        actor: str,
+        event: str,
+        detail: str = "",
+        *,
+        history: Sequence[tuple[float, str]] = (),
+    ) -> None:
         with self._db:
             self._add_audit(at, source, actor, event, detail)
+            self._add_history(history)
 
     def commit(
         self,
@@ -131,6 +214,7 @@ class Store:
         detail: str = "",
         notices: Sequence[Notice] = (),
         nonce: str | None = None,
+        history: Sequence[tuple[float, str]] = (),
     ) -> bool:
         """Commit a transition atomically; a repeated nonce only adds an audit entry."""
         with self._db:
@@ -149,6 +233,7 @@ class Store:
                 (json.dumps(snapshot, allow_nan=False, separators=(",", ":")),),
             )
             self._add_audit(at, source, actor, event, detail)
+            self._add_history(history)
             for notice in notices:
                 self._db.execute(
                     "INSERT INTO outbox(created_at,kind,message,incident_id,dedupe_key,"

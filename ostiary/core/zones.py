@@ -40,14 +40,33 @@ class Policy(Model):
 
 
 class Reading(Model):
-    value: Position
+    value: Position | None
     reported_at: float
     offline: bool = False
     offline_since: float | None = None
+    # Transport loss also invalidates readings; only a device availability event confirms offline.
+    confirmed_offline: bool = False
 
 
 def zone_state(zone: Zone, reading: Reading | None, now: float) -> ZoneState:
-    if reading is None or reading.offline:
+    if reading is None or reading.value is None or reading.offline:
         return "unknown"
     age = now - reading.reported_at
     return reading.value if 0 <= age <= zone.freshness else "unknown"
+
+
+def blocking_zones(
+    zones: tuple[Zone, ...],
+    readings: dict[str, Reading],
+    mode: Mode | None,
+    bypass: tuple[str, ...],
+    now: float,
+) -> dict[str, ZoneState]:
+    """Use the same active zones and freshness boundary for arming and live readiness."""
+    return {
+        z.name: position
+        for z in zones
+        if z.active(mode)
+        and z.name not in bypass
+        and (position := zone_state(z, readings.get(z.name), now)) != "closed"
+    }

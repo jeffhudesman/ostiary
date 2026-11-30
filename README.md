@@ -12,9 +12,11 @@ Have someone who did not build Ostiary follow the guide with a household member.
 
 ## For the household
 
-At the entry station press **+ for Home** or **− for Away**. The screen counts down, then shows the armed mode or the named zone that prevented arming. Three short tones confirm arming. One long tone means the exit check failed. To disarm, enter your household PIN and press **Enter**. The optional wired keypad, display and buzzer run locally on the Pi. [Household guide](docs/homeowner.md) · [Entry station hardware and wiring](deploy/keypad.md)
+The disarmed entry station shows whether Home and Away are ready and names sensors that need attention. Press **+ for Home** or **− for Away**. The screen counts down, then shows the armed mode or the named zone that prevented arming. Three short tones confirm arming. One long tone means the exit check failed. While armed, the station identifies zones bypassed for this cycle. To disarm, enter your household PIN and press **Enter**. The optional wired keypad, display and buzzer run locally on the Pi. [Print the one-page household card (PDF)](docs/household-card.pdf) · [Household guide](docs/homeowner.md) · [Entry station hardware and wiring](deploy/keypad.md)
 
-An installer can commission the kit from the Pi console:
+Keypad readiness and bypass reminders, `ostiary history`, and the printable card are available on `main` after the `v0.2.0b1` tag.
+
+An operator can use these commands from the Pi console:
 
 | Command | What it does |
 | --- | --- |
@@ -22,6 +24,7 @@ An installer can commission the kit from the Pi console:
 | `ostiary set-pin` | Enrolls or changes the household PIN at a hidden prompt on the trusted operator terminal. |
 | `ostiary commission` | Guides a disarmed sensor walk and asks both notification recipients to confirm a test message. |
 | `ostiary doctor` | Shows current faults and what to do about each one. |
+| `ostiary history` | Shows recent arming, entry, alarm and disarm events in local time. |
 | `ostiary commission-record show` | Shows the installed kit's outstanding hardware checks and recorded observations. |
 
 Install the reviewed configuration and start the daemon before running the live checks. For installation, battery or sensor replacement, backups, software updates and Pi recovery, see the [installer walkthrough](deploy/setup.md) and [maintenance instructions](docs/homeowner.md).

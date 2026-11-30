@@ -10,10 +10,11 @@ from .config import Config
 from .core.state import Event, State, siren_remaining, transition
 from .core.zones import Policy, zone_state
 from .health import Health, health_step
-from .homeowner import blockers, exercise, maintenance
+from .history import transition_entries
+from .homeowner import blockers, exercise, maintenance, readiness
 from .pin import PinService
 from .presence import Presence
-from .store import Notice, Store
+from .store import HISTORY_DEFAULT, HISTORY_MAX, Notice, Store
 from .walk import WalkTest
 
 
@@ -43,25 +44,46 @@ class Alarm:
 
     def status(self) -> dict:
         now = self.clock()
+        pin = self.pins.configured()
+        modes = {}
+        ready = ""
+        if self.state.phase == "disarmed":
+            modes, ready = readiness(
+                self.sensors,
+                self.policy.zones,
+                self.state,
+                now,
+                links=self.links,
+                walk=self.walk.active,
+                keypad=self.config.keypad.enabled,
+                pin=pin,
+                online=self.keypad_online,
+            )
+            if self.arm_failure:
+                ready += " Last exit: " + self.arm_failure
+        bypass_labels = [self.labels.get(name, name) for name in self.state.bypass]
         messages = {
-            "disarmed": self.arm_failure or "Disarmed. Choose Home or Away when you leave.",
+            "disarmed": ready,
             "exit_delay": "Arming. Close the entry door before the countdown ends.",
-            "armed_home": "Armed at home. Interior motion is allowed.",
-            "armed_away": "Armed away. Doors, windows and interior zones are monitored.",
+            "armed_home": "Armed at home."
+            if bypass_labels
+            else "Armed at home. Interior motion is allowed.",
+            "armed_away": "Armed away."
+            if bypass_labels
+            else "Armed away. Doors, windows and interior zones are monitored.",
             "entry_delay": "Enter your PIN and press Enter to disarm.",
             "triggered": "Alarm active. Enter your PIN and press Enter to disarm.",
         }
         return {
             "ok": True,
-            "pin_configured": self.pins.configured(),
+            "pin_configured": pin,
+            "readiness": modes,
+            "bypass_labels": bypass_labels,
             "keypad_online": self.keypad_online,
             "arm_failure": self.arm_failure,
             "zone_labels": self.labels,
-            "homeowner_message": (
-                "Walk test active. Arming is paused."
-                if self.walk.active
-                else messages[self.state.phase]
-            ),
+            "homeowner_message": messages[self.state.phase]
+            + (" Bypassed: " + ", ".join(bypass_labels) + "." if bypass_labels else ""),
             "phase": self.state.phase,
             "mode": self.state.mode,
             "bypass": self.state.bypass,
@@ -132,6 +154,11 @@ class Alarm:
                     incident_at=item.incident_at,
                 )
             )
+        refusal = error
+        if event.kind == "arm" and error.startswith("Cannot arm:"):
+            refusal = "Cannot arm. " + blockers(
+                self.config.sensors, state, event.mode, event.bypass, now
+            )
         if (
             event.kind != "tick"
             or health_args
@@ -150,6 +177,9 @@ class Alarm:
                 detail += f"; {error}"
             if notices:
                 detail += "; " + "; ".join(n.message for n in notices)
+            history = transition_entries(
+                previous, result, event, now, source, self.sensors, refusal, arm_failure
+            )
             committed = self.store.commit(
                 {
                     "state": state.model_dump(mode="json"),
@@ -163,6 +193,7 @@ class Alarm:
                 actor=actor,
                 notices=notices,
                 nonce=nonce,
+                history=history,
             )
             if not committed:
                 return {"ok": False, "phase": previous.phase, "error": "replayed command"}
@@ -170,11 +201,7 @@ class Alarm:
         self.walk.reconcile(state.phase, self.links)
         reply = {"ok": not bool(error), "phase": state.phase}
         if error:
-            reply.update(error=error, message=error)
-            if event.kind == "arm" and error.startswith("Cannot arm:"):
-                reply["message"] = "Cannot arm. " + blockers(
-                    self.config.sensors, state, event.mode, event.bypass, now
-                )
+            reply.update(error=error, message=refusal)
         return reply
 
     def tick(self):
@@ -204,13 +231,23 @@ class Alarm:
                 )
                 return {"ok": False, "message": message}
             return self.apply(Event(kind="disarm"), source, actor)
-        if op == "arm" and source == "keypad" and not self.pins.configured():
-            return {"ok": False, "message": "Set the household PIN before arming at the keypad."}
-        if op == "arm" and source == "keypad" and not self.keypad_online:
-            return {
-                "ok": False,
-                "message": "Entry station not ready. Check the display and buzzer.",
-            }
+        if op == "arm" and source == "keypad":
+            reason = ""
+            if not self.pins.configured():
+                reason = "Set the household PIN before arming at the keypad."
+            elif not self.keypad_online:
+                reason = "Entry station not ready. Check the display and buzzer."
+            if reason:
+                at = self.clock()
+                self.store.audit(
+                    at,
+                    source,
+                    actor,
+                    "arm_refused",
+                    reason,
+                    history=[(at, f"Arm request refused via the keypad. {reason}")],
+                )
+                return {"ok": False, "message": reason}
         if op not in {"arm", "disarm"}:
             if source != "cli":
                 return {"ok": False, "error": "Operator access required"}
@@ -224,6 +261,11 @@ class Alarm:
 
     async def operator(self, request: dict, actor: str) -> dict:
         op = request["op"]
+        if op == "history":
+            limit = request.get("limit", HISTORY_DEFAULT)
+            if type(limit) is not int or not 1 <= limit <= HISTORY_MAX:
+                return {"ok": False, "error": f"History limit must be between 1 and {HISTORY_MAX}."}
+            return {"ok": True, "events": self.store.history(limit)}
         if op == "set_pin":
             try:
                 await self.pins.set(request["pin"], actor=actor)
