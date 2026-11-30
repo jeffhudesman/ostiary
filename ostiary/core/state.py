@@ -7,7 +7,14 @@ from pydantic import Field
 
 from .zones import Mode, Model, Policy, Position, Reading, Zone, blocking_zones, zone_state
 
+IncidentCause = Literal["activation", "supervision"]
 Phase = Literal["disarmed", "exit_delay", "armed_home", "armed_away", "entry_delay", "triggered"]
+
+
+class ClearedAlarm(Model):
+    zone: str | None
+    cause: IncidentCause | None
+    disarmed_at: float
 
 
 class State(Model):
@@ -19,6 +26,8 @@ class State(Model):
     incident_id: str | None = None
     incident_at: float | None = None
     incident_zone: str | None = None
+    incident_cause: IncidentCause | None = None
+    last_alarm: ClearedAlarm | None = None
     siren_until: float | None = None
     siren_expired: bool = False
     escalation_at: float | None = None
@@ -42,6 +51,7 @@ class Event(Model):
 class Notice(Model):
     kind: Literal["alarm", "escalation", "supervision", "arm_failed"]
     message: str
+    incident_cause: IncidentCause | None = None
     incident_at: float | None = None
     incident_id: str | None = None
     zone: str | None = None
@@ -72,11 +82,22 @@ def _blockers(state: State, policy: Policy, now: float) -> str:
 
 
 def _trigger(
-    state: State, policy: Policy, incident: str, at: float, zone: str, notices: list[Notice]
+    state: State,
+    policy: Policy,
+    incident: str,
+    at: float,
+    zone: str,
+    cause: IncidentCause,
+    notices: list[Notice],
 ) -> State:
     notices.append(
         Notice(
-            kind="alarm", message=f"Alarm: {zone}", incident_id=incident, incident_at=at, zone=zone
+            kind="alarm",
+            message=f"Alarm: {zone}",
+            incident_id=incident,
+            incident_at=at,
+            zone=zone,
+            incident_cause=cause,
         )
     )
     return state.model_copy(
@@ -87,6 +108,8 @@ def _trigger(
             "incident_id": incident,
             "incident_at": at,
             "incident_zone": zone,
+            "incident_cause": cause,
+            "last_alarm": None,
             "siren_until": at + policy.siren_duration,
             "escalation_at": at + policy.escalation_delay,
             "unknown": (),
@@ -116,7 +139,7 @@ def _timers(
             assert state.entry_zone is not None
             # A long outage cannot buy a fresh siren interval after an overdue entry.
             at = min(now, deadline)
-            state = _trigger(state, policy, incident, at, state.entry_zone, notices)
+            state = _trigger(state, policy, incident, at, state.entry_zone, "activation", notices)
     if state.phase == "triggered":
         if state.siren_until is not None and (now >= state.siren_until or rollback):
             state = state.model_copy(update={"siren_expired": True})
@@ -132,6 +155,7 @@ def _timers(
                     message=f"Unacknowledged: {state.incident_zone}",
                     incident_id=state.incident_id,
                     incident_at=state.incident_at,
+                    incident_cause=state.incident_cause,
                     zone=state.incident_zone,
                 )
             )
@@ -149,6 +173,7 @@ def _arm(state: State, event: Event, policy: Policy, now: float) -> tuple[State,
     candidate = state.model_copy(
         update={
             "mode": event.mode,
+            "last_alarm": None,
             "bypass": tuple(sorted(set(event.bypass))),
             "phase": "exit_delay",
             "deadline": now + policy.exit_delay,
@@ -203,7 +228,7 @@ def _sensor(
     ):
         return state, ""
     if zone.kind == "24h":
-        return _trigger(state, policy, incident, now, zone.name, notices), ""
+        return _trigger(state, policy, incident, now, zone.name, "activation", notices), ""
     if state.phase in ("disarmed", "exit_delay") or not zone.active(state.mode):
         return state, ""
     if state.phase == "entry_delay" and zone.kind in ("entry", "interior"):
@@ -216,7 +241,7 @@ def _sensor(
                 "deadline": now + zone.entry_delay,
             }
         ), ""
-    return _trigger(state, policy, incident, now, zone.name, notices), ""
+    return _trigger(state, policy, incident, now, zone.name, "activation", notices), ""
 
 
 def _supervise(
@@ -237,7 +262,7 @@ def _supervise(
                 Notice(kind="supervision", message=f"Unknown: {zone.name}", zone=zone.name)
             )
             if zone.trigger_on_unknown:
-                return _trigger(state, policy, incident, now, zone.name, notices)
+                return _trigger(state, policy, incident, now, zone.name, "supervision", notices)
     return state.model_copy(update={"unknown": tuple(z.name for z in missing)})
 
 
@@ -248,7 +273,7 @@ def transition(state: State, event: Event, policy: Policy, now: float, incident_
     notices: list[Notice] = []
     rollback = state.last_at is not None and now < state.last_at
     if rollback:
-        state = state.model_copy(update={"readings": {}})
+        state = state.model_copy(update={"readings": {}, "last_alarm": None})
         notices.append(Notice(kind="supervision", message="Clock moved backwards; recheck sensors"))
     if event.kind == "link_down":
         # Withdraw cached positions before a simultaneous exit-deadline readiness check.
@@ -265,7 +290,12 @@ def transition(state: State, event: Event, policy: Policy, now: float, incident_
     if event.kind == "arm":
         state, error = _arm(state, event, policy, now)
     elif event.kind == "disarm":
-        state = State(readings=state.readings, last_at=state.last_at)
+        last_alarm = state.last_alarm
+        if state.phase == "triggered":
+            last_alarm = ClearedAlarm(
+                zone=state.incident_zone, cause=state.incident_cause, disarmed_at=now
+            )
+        state = State(readings=state.readings, last_at=state.last_at, last_alarm=last_alarm)
     elif event.kind == "ack":
         if (
             state.phase != "triggered"

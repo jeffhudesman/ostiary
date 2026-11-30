@@ -9,12 +9,14 @@ Print the [one-page entry station card (PDF)](household-card.pdf). Fill in your 
 - **Staying home:** press Home (+) and wait for Armed Home. Entry contacts still protect the perimeter; interior motion is ignored in Home mode.
 - **While armed**, check the keypad for bypassed zones. It names each zone left unprotected for this arming cycle. Disarming clears those bypasses.
 - **Returning:** enter the household PIN, then press Enter before the entry countdown ends. Check for Disarmed. Backspace corrects a digit; the decimal key clears the entry. Entry tones give the countdown locally even when phones are offline.
-- **Alarm sounding:** consider personal safety first. A contact's Acknowledge button records that someone has seen this incident. Local disarm ends the incident. A timed siren can already be silent while the system still says Triggered.
+- **Alarm sounding:** consider personal safety first. A contact's Acknowledge button records that someone has seen this incident. Local disarm ends the incident. The keypad shows the zone and what triggered the alarm, even after the siren times out.
 - **Keypad unavailable:** an authorized operator at the Pi can use `ostiary disarm`. This works without the broker or internet. Tailnet SSH is an alternative when connected. If the Pi itself fails, its keypad and CLI are unavailable; follow the recovery procedure below. Only the installed siren's tested hardware timer can end an already-running warning independently.
 
 ## What happened?
 
-From an authorized operator login, run `ostiary history`. It shows the latest 20 household alarm events from oldest to newest, with dates and local times. To focus on the last few, use `ostiary history --limit 5`. For example, after an unexpected alarm you can see which entry started the countdown, when the alarm triggered, and how it was disarmed.
+After you disarm a triggered alarm, the keypad shows the cause for 15 seconds, then returns to the Home and Away readiness display. For example, “Kitchen window opened” means the contact detected an opening. “Kitchen window stopped reporting” means Ostiary lost its reading and that zone was configured to trigger an alarm when its state became unknown.
+
+If you missed the message, an authorized operator can run `ostiary history`. It shows the latest 20 household alarm events from oldest to newest, with dates and local times. To focus on the last few, use `ostiary history --limit 5`.
 
 When you upgrade an existing installation, earlier events have shorter descriptions, such as “Entry countdown started.” New events include the door or sensor name when available.
 

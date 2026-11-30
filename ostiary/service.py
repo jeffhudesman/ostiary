@@ -7,7 +7,7 @@ from uuid import uuid4
 from . import contact_test
 from .commissioning import commission_record
 from .config import Config
-from .core.state import Event, State, siren_remaining, transition
+from .core.state import Event, IncidentCause, State, siren_remaining, transition
 from .core.zones import Policy, zone_state
 from .health import Health, health_step
 from .history import transition_entries
@@ -16,6 +16,8 @@ from .pin import PinService
 from .presence import Presence
 from .store import HISTORY_DEFAULT, HISTORY_MAX, Notice, Store
 from .walk import WalkTest
+
+ALARM_RECAP_SECONDS = 15
 
 
 class Alarm:
@@ -42,12 +44,36 @@ class Alarm:
         self.labels = {s.name: s.display_name for s in config.sensors}
         self.apply(Event(kind="link_down"), "system", "startup", health_args={"startup": True})
 
+    def _alarm_cause(self, zone: str | None, cause: IncidentCause | None) -> str:
+        sensor = self.sensors.get(zone) if zone else None
+        if sensor is None:
+            return "Trigger details unavailable."
+        if cause == "supervision":
+            return f"{sensor.display_name} stopped reporting."
+        if cause == "activation":
+            action = {
+                "contact": "opened",
+                "occupancy": "detected motion",
+                "vibration": "detected vibration",
+                "tamper": "reported tamper",
+            }[sensor.property]
+            return f"{sensor.display_name} {action}."
+        # Older snapshots identify the zone without recording why it triggered.
+        return f"{sensor.display_name} triggered the alarm."
+
     def status(self) -> dict:
         now = self.clock()
         pin = self.pins.configured()
+        cause = None
+        last_cause = None
         modes = {}
         ready = ""
-        if self.state.phase == "disarmed":
+        if self.state.phase == "triggered":
+            cause = self._alarm_cause(self.state.incident_zone, self.state.incident_cause)
+        elif self.state.phase == "disarmed":
+            last = self.state.last_alarm
+            if last and 0 <= now - last.disarmed_at < ALARM_RECAP_SECONDS:
+                last_cause = self._alarm_cause(last.zone, last.cause)
             modes, ready = readiness(
                 self.sensors,
                 self.policy.zones,
@@ -72,7 +98,7 @@ class Alarm:
             if bypass_labels
             else "Armed away. Doors, windows and interior zones are monitored.",
             "entry_delay": "Enter your PIN and press Enter to disarm.",
-            "triggered": "Alarm active. Enter your PIN and press Enter to disarm.",
+            "triggered": f"Alarm active. {cause} Enter your PIN and press Enter to disarm.",
         }
         return {
             "ok": True,
@@ -81,6 +107,8 @@ class Alarm:
             "bypass_labels": bypass_labels,
             "keypad_online": self.keypad_online,
             "arm_failure": self.arm_failure,
+            "alarm_cause": cause,
+            "last_alarm_cause": last_cause,
             "zone_labels": self.labels,
             "homeowner_message": messages[self.state.phase]
             + (" Bypassed: " + ", ".join(bypass_labels) + "." if bypass_labels else ""),

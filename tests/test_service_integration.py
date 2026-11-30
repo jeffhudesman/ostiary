@@ -63,6 +63,7 @@ async def test_daemon_recovers_alarm_then_accepts_only_current_ack(
                     "sensors": [
                         {
                             "name": "door",
+                            "label": "Side door",
                             "device": "contact",
                             "model": "simulated contact",
                             "kind": "entry",
@@ -91,6 +92,7 @@ async def test_daemon_recovers_alarm_then_accepts_only_current_ack(
             first_push = await asyncio.wait_for(pushes.get(), 15)
             initial = await cli(sock, "status")
             assert initial["phase"] == "triggered"
+            assert initial["alarm_cause"] == "Side door opened."
             assert initial["incident_id"] in first_push["message"]
             before_restart = (await cli(sock, "--json", "history"))["events"]
             assert any("door" in event["message"].lower() for event in before_restart)
@@ -99,6 +101,7 @@ async def test_daemon_recovers_alarm_then_accepts_only_current_ack(
         async with daemon(config_file, env_file) as proc, aiohttp.ClientSession() as session:
             recovered = await wait_status(proc, sock, lambda s: s["phase"] == "triggered")
             assert recovered["incident_id"] == initial["incident_id"]
+            assert recovered["alarm_cause"] == initial["alarm_cause"]
             retried = await asyncio.wait_for(pushes.get(), 15)
             assert retried["message"].split("Ref ")[-1] == first_push["message"].split("Ref ")[-1]
             (action,) = retried["actions"]
@@ -110,8 +113,11 @@ async def test_daemon_recovers_alarm_then_accepts_only_current_ack(
                 assert replay.status == 409
             acked = await cli(sock, "status")
             assert acked["acknowledged"] and acked["phase"] == "triggered"
+            assert acked["alarm_cause"] == initial["alarm_cause"]
             assert (await cli(sock, "disarm"))["ok"]
-            assert (await cli(sock, "status"))["phase"] == "disarmed"
+            disarmed = await cli(sock, "status")
+            assert disarmed["phase"] == "disarmed" and disarmed["alarm_cause"] is None
+            assert disarmed["last_alarm_cause"] == initial["alarm_cause"]
             events = (await cli(sock, "--json", "history"))["events"]
             assert events[: len(before_restart)] == before_restart
             assert "disarmed" in events[-1]["message"].lower()

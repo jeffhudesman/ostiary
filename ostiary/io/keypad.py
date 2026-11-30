@@ -51,6 +51,7 @@ class Panel:
         self.clear()
         self.feedback = ""
         self.feedback_until = 0.0
+        self.feedback_phase = None
         self.status: dict = {}
 
     def connection(self, name: str, up: bool) -> None:
@@ -104,6 +105,7 @@ class Panel:
                     self.feedback = reply.get("message") or reply.get("error") or "Request refused."
             else:
                 self.feedback = "Enter a 4 to 8 digit PIN, then press Enter."
+            self.feedback_phase = self.status.get("phase", "starting")
             self.feedback_until = now + max(8, len(self.feedback) // 10 + 5)
             return
         else:
@@ -124,6 +126,8 @@ class Panel:
         }.get(phase, "Starting...")
         if phase in ("entry_delay", "exit_delay") and self.status.get("deadline") is not None:
             title += f" {max(0, math.ceil(self.status['deadline'] - wall_time))}s"
+        cause = self.status.get("alarm_cause") if phase == "triggered" else None
+        last_cause = self.status.get("last_alarm_cause") if phase == "disarmed" else None
         if "keyboard" not in self.parts:
             body = "Keypad offline. Use the authorized local console."
         elif self.status.get("pin_configured") is False:
@@ -134,14 +138,20 @@ class Panel:
                 if not self._overflow
                 else "Too long. Press decimal to clear."
             )
-        elif self.feedback and now < self.feedback_until:
+        elif self.feedback and self.feedback_phase == phase and now < self.feedback_until:
             body = self.feedback
         else:
-            body = self.status.get("homeowner_message") or "PIN then Enter to disarm."
+            body = cause or self.status.get("homeowner_message") or "PIN then Enter to disarm."
+            if last_cause:
+                body = f"Last alarm: {last_cause}\n{body}"
+        if last_cause and not body.startswith("Last alarm: "):
+            body += f"\nLast alarm: {last_cause}"
+        if cause and body != cause:
+            body += "\n" + cause
         bypassed = self.status.get("bypass_labels") or []
         if bypassed:
             # Keep the warning visible on every page, even during PIN entry or refusal.
-            footer = f"Bypassed: {len(bypassed)}"
+            footer = f"PIN + Enter: disarm\nBypassed: {len(bypassed)}"
             exclusions = "Bypassed: " + ", ".join(bypassed) + "."
             if not body.endswith(exclusions):
                 body += " " + exclusions
@@ -253,13 +263,21 @@ class OLED:
                         line = ""
                     line += char
             lines.append(line)
-        count = max(1, math.ceil(len(lines) / 3))
+        footer_lines = footer.splitlines()
+        body_rows = 4 - len(footer_lines)
+        count = max(1, math.ceil(len(lines) / body_rows))
         i = page % count
         draw.text((0, 0), title, font=font, fill=1)
-        for row, line in enumerate(lines[i * 3 : i * 3 + 3], 1):
+        for row, line in enumerate(lines[i * body_rows : (i + 1) * body_rows], 1):
             draw.text((0, row * 12), line, font=font, fill=1)
-        suffix = f" {i + 1}/{count}" if count > 1 else ""
-        draw.text((0, 51), footer + suffix, font=font, fill=1)
+        for index, footer_line in enumerate(footer_lines):
+            y = 51 - (len(footer_lines) - 1 - index) * 12
+            draw.text((0, y), footer_line, font=font, fill=1)
+        if count > 1:
+            indicator = f"{i + 1}/{count}"
+            right = 127 - draw.textlength(indicator, font=font)
+            if draw.textlength(footer_lines[-1], font=font) + 3 < right:
+                draw.text((right, 51), indicator, font=font, fill=1)
         pixels = image.load()
         data = [
             sum(bool(pixels[x, p * 8 + bit]) << bit for bit in range(8))

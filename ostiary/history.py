@@ -68,7 +68,7 @@ def transition_entries(
 
     for notice in alarms:
         cause = sensors.get(notice.zone) if notice.zone is not None else None
-        if cause and any(n.kind == "supervision" and n.zone == cause.name for n in result.notices):
+        if cause and notice.incident_cause == "supervision":
             message = f"Alarm triggered: {cause.display_name} state unknown."
         else:
             message = f"Alarm triggered: {cause.display_name}." if cause else "Alarm triggered."

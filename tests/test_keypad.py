@@ -223,3 +223,73 @@ def test_ssd1306_receives_pixels_and_rotates_long_zone_messages():
     display.show(view, 1)
     second = b"".join(data for cmd, data in writes if cmd == 0x40)
     assert len(first) == len(second) == 1024 and first != second and any(first)
+
+
+async def test_live_cause_feedback_and_disarm_recap_follow_daemon_status():
+    panel = keypad.Panel(
+        keypad.KeypadConfig(), AsyncMock(return_value={"ok": False, "message": "PIN incorrect."})
+    )
+    panel.connection("keyboard", True)
+    cause = "Garage side window opened."
+    panel.status = {
+        "phase": "triggered",
+        "alarm_cause": cause,
+        "homeowner_message": cause + " Enter PIN.",
+    }
+    title, body, prompt = panel.screen(1, 100)
+    assert title == "ALARM ACTIVE" and body == cause and "PIN + Enter" in prompt
+
+    for digit in "1248":
+        await panel.key(digit, 2)
+    assert "1248" not in str(panel.screen(2, 100))
+    assert panel.screen(2, 100)[1].endswith(cause)
+    await panel.key("enter", 3)
+    assert panel.screen(3, 100)[1] == "PIN incorrect.\n" + cause
+
+    panel.status = {
+        "phase": "disarmed",
+        "last_alarm_cause": cause,
+        "homeowner_message": "Home ready. Away blocked. Close Kitchen door.",
+    }
+    title, body, prompt = panel.screen(4, 110)
+    assert title == "Disarmed" and body.startswith("Last alarm: " + cause)
+    assert "Home ready" in body and prompt == "+ Home   - Away"
+    panel.status["last_alarm_cause"] = None
+    assert panel.screen(5, 111)[1] == panel.status["homeowner_message"]
+
+
+def test_oled_keeps_disarm_and_bypass_warning_on_every_long_cause_page(monkeypatch):
+    image_draw = pytest.importorskip("PIL.ImageDraw")
+    writes = []
+    draw_text = image_draw.ImageDraw.text
+
+    def record(draw, xy, text, **kwargs):
+        # Observe the actual text sent to Pillow and the glyph extent, not just the view model.
+        x0, y0, x1, y1 = draw.textbbox(xy, text, font=kwargs["font"])
+        assert 0 <= x0 <= x1 <= 128 and 0 <= y0 <= y1 <= 64
+        writes.append((xy, text))
+        return draw_text(draw, xy, text, **kwargs)
+
+    monkeypatch.setattr(image_draw.ImageDraw, "text", record)
+    panel = keypad.Panel(keypad.KeypadConfig(), None)
+    panel.connection("keyboard", True)
+    label = "North wing upstairs emergency egress corridor"
+    panel.status = {
+        "phase": "triggered",
+        "alarm_cause": label + " opened.",
+        "bypass_labels": ["Laundry room", "Basement window"],
+    }
+    display = keypad.OLED(SimpleNamespace(write_i2c_block_data=lambda *_: None), 0x3C)
+    view = panel.screen(1, 100)
+    display.show(view, 0)
+    pages = int(writes[-1][1].split("/")[1])
+    assert pages >= 2
+    text = []
+    for page in range(pages):
+        writes.clear()
+        display.show(view, page)
+        assert ((0, 39), "PIN + Enter: disarm") in writes
+        assert ((0, 51), "Bypassed: 2") in writes
+        text.extend(t for ((_, y), t) in writes if y in (12, 24))
+    assert label + " opened." in " ".join(text)
+    assert "Bypassed: Laundry room, Basement window." in " ".join(text)

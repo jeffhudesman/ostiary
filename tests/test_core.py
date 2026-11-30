@@ -207,3 +207,65 @@ def test_overdue_alarm_notice_keeps_original_time_if_disarmed_in_same_transactio
     result = step(entering(), "disarm", 100)
     assert result.state.phase == "disarmed"
     assert {(n.incident_id, n.incident_at) for n in result.notices} == {("incident-1", 16)}
+
+
+def test_supervision_cause_survives_recovery_and_new_position_until_disarm():
+    zones = (POLICY.zones[0].model_copy(update={"trigger_on_unknown": True}), *POLICY.zones[1:])
+    policy = POLICY.model_copy(update={"zones": zones})
+    result = step(armed(), "offline", 11, policy=policy, zone="door")
+    restored = State.model_validate_json(result.state.model_dump_json())
+    assert restored.incident_cause == "supervision" and restored.incident_zone == "door"
+    (alarm,) = [n for n in result.notices if n.kind == "alarm"]
+    assert alarm.incident_cause == "supervision"
+    # Later opening or closing of that sensor is not evidence of the original cause.
+    reopened = report(restored, "door", "open", 12)
+    assert reopened.incident_cause == "supervision"
+    ended = step(reopened, "disarm", 13).state
+    assert ended.incident_zone is ended.incident_cause is None
+
+
+def test_timeout_keeps_initiating_zone_and_cause_when_motion_follows_then_link_fails():
+    state = report(entering(), "hall", "open", 13)
+    result = step(State.model_validate_json(state.model_dump_json()), "link_down", 27)
+    assert (result.state.incident_zone, result.state.incident_cause) == ("door", "activation")
+    assert {(n.zone, n.incident_cause) for n in result.notices} == {("door", "activation")}
+
+
+def test_legacy_incident_does_not_infer_cause_from_later_readings():
+    active = report(armed(), "window", "open", 12)
+    assert active.incident_cause == "activation"
+    legacy = State.model_validate(active.model_dump(exclude={"incident_cause"}))
+    assert legacy.phase == "triggered" and legacy.incident_cause is None
+    acknowledged = step(legacy, "ack", 13, incident_id="incident-1").state
+    assert acknowledged.acknowledged and acknowledged.incident_cause is None
+
+
+def test_recap_captures_overdue_entry_and_disarm_together_and_preserves_first_time():
+    result = step(entering(), "disarm", 35)
+    state = State.model_validate_json(result.state.model_dump_json())
+    assert state.phase == "disarmed" and state.incident_cause is None
+    recap = state.last_alarm
+    assert recap is not None
+    assert (recap.zone, recap.cause, recap.disarmed_at) == ("door", "activation", 35)
+    assert step(state, "disarm", 36).state.last_alarm == recap
+    assert step(state, "link_down", 36).state.last_alarm == recap
+
+
+def test_recap_only_changes_on_another_alarm_cycle_or_clock_rollback():
+    triggered = report(armed(), "window", "open", 11)
+    cleared = step(triggered, "disarm", 12).state
+    assert cleared.last_alarm is not None
+    refused = step(cleared, "arm", 13, mode="away")
+    assert not refused.accepted and refused.state.last_alarm == cleared.last_alarm
+    accepted = step(cleared, "arm", 13, mode="away", bypass=["window"])
+    assert accepted.accepted and accepted.state.last_alarm is None
+    assert report(cleared, "case", "open", 13).last_alarm is None
+    assert step(cleared, "tick", 10).state.last_alarm is None
+
+
+def test_unknown_legacy_cause_remains_unknown_in_recap():
+    triggered = report(armed(), "window", "open", 11)
+    old = State.model_validate(triggered.model_dump(exclude={"incident_cause", "last_alarm"}))
+    cleared = step(old, "disarm", 12).state
+    assert cleared.last_alarm is not None
+    assert cleared.last_alarm.zone == "window" and cleared.last_alarm.cause is None

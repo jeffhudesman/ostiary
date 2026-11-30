@@ -12,9 +12,9 @@ Have someone who did not build Ostiary follow the guide with a household member.
 
 ## For the household
 
-The disarmed entry station shows whether Home and Away are ready and names sensors that need attention. Press **+ for Home** or **− for Away**. The screen counts down, then shows the armed mode or the named zone that prevented arming. Three short tones confirm arming. One long tone means the exit check failed. While armed, the station identifies zones bypassed for this cycle. To disarm, enter your household PIN and press **Enter**. The optional wired keypad, display and buzzer run locally on the Pi. [Print the one-page household card (PDF)](docs/household-card.pdf) · [Household guide](docs/homeowner.md) · [Entry station hardware and wiring](deploy/keypad.md)
+The disarmed entry station shows whether Home and Away are ready and names sensors that need attention. Press **+ for Home** or **− for Away**. The screen counts down, then shows the armed mode or the named zone that prevented arming. Three short tones confirm arming. One long tone means the exit check failed. While armed, the station identifies zones bypassed for this cycle. If an alarm triggers, the screen names the zone and shows why it triggered. The cause stays visible briefly after disarm. To disarm, enter your household PIN and press **Enter**. The optional wired keypad, display and buzzer run locally on the Pi. [Print the one-page household card (PDF)](docs/household-card.pdf) · [Household guide](docs/homeowner.md) · [Entry station hardware and wiring](deploy/keypad.md)
 
-Keypad readiness and bypass reminders, `ostiary history`, and the printable card are available on `main` after the `v0.2.0b1` tag.
+Keypad readiness, bypass reminders, alarm causes, `ostiary history`, and the printable card are available on `main` after the `v0.2.0b1` tag.
 
 An operator can use these commands from the Pi console:
 
